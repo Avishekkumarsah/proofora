@@ -1,15 +1,9 @@
 import {
   AuthResponse,
   User,
-  Asset,
-  RegistrationReceipt,
-  DashboardStats,
   ImageForensicResult,
   VideoForensicResult,
-  WatermarkEmbedResponse,
-  WatermarkDetectResult,
-  ReuseCheckResult,
-  BlockchainRecord
+  TextForensicResult,
 } from '../types';
 
 const API_BASE = '/api/v1';
@@ -22,7 +16,6 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  // If body is FormData, do not set Content-Type header (browser sets boundary)
   if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
@@ -38,7 +31,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
       const errJson = await response.json();
       errorDetail = errJson.detail || errJson.message || errorDetail;
     } catch {
-      errorDetail = await response.text() || errorDetail;
+      errorDetail = (await response.text()) || errorDetail;
     }
     throw new Error(errorDetail);
   }
@@ -46,8 +39,62 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   return response.json();
 }
 
+async function fetchVerifiedPdfBlob(endpoint: string, fallbackFilename: string): Promise<{ url: string; filename: string }> {
+  const token = localStorage.getItem('verity_token');
+  const headers = new Headers();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const response = await fetch(`${API_BASE}${endpoint}`, { headers });
+  if (!response.ok) {
+    let errorDetail = `Download failed (${response.status})`;
+    try {
+      const errJson = await response.json();
+      errorDetail = errJson.detail || errJson.message || errorDetail;
+    } catch {
+      // ignore non-json error body
+    }
+    throw new Error(errorDetail);
+  }
+
+  const contentType = response.headers.get('content-type') || '';
+  const buffer = await response.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  const isPdfSignature =
+    bytes.length >= 4 &&
+    bytes[0] === 0x25 && // %
+    bytes[1] === 0x50 && // P
+    bytes[2] === 0x44 && // D
+    bytes[3] === 0x46;   // F
+  if (!contentType.includes('pdf') && !isPdfSignature) {
+    throw new Error('Backend did not return a valid PDF document.');
+  }
+
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || fallbackFilename;
+
+  const pdfBlob = new Blob([buffer], { type: 'application/pdf' });
+  const url = URL.createObjectURL(pdfBlob);
+  return { url, filename };
+}
+
+async function downloadAuthenticatedFile(endpoint: string, fallbackFilename: string): Promise<void> {
+  const { url, filename } = await fetchVerifiedPdfBlob(endpoint, fallbackFilename);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+export type AnyForensicResult = ImageForensicResult | VideoForensicResult | TextForensicResult;
+
 export const api = {
-  // Authentication
+  // Authentication (optional for saving private history)
   login: (data: { email: string; password: string }) =>
     request<AuthResponse>('/auth/login', {
       method: 'POST',
@@ -70,144 +117,79 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
-  // Dashboard
-  getDashboardStats: () => request<DashboardStats>('/dashboard/stats'),
-
-  // Assets
-  registerAsset: (formData: FormData) =>
-    request<{ asset: Asset; receipt: RegistrationReceipt }>('/assets/register', {
-      method: 'POST',
-      body: formData,
-    }),
-
-  listAssets: (skip = 0, limit = 50) =>
-    request<Asset[]>(`/assets?skip=${skip}&limit=${limit}`),
-
-  getAsset: (id: string) => request<Asset>(`/assets/${id}`),
-
-  createAssetVersion: (assetId: string, formData: FormData) =>
-    request<{ version_id: string; version_number: number; sha256: string; receipt: RegistrationReceipt }>(
-      `/assets/${assetId}/versions`,
-      {
-        method: 'POST',
-        body: formData,
-      }
-    ),
-
-  getAssetDownloadUrl: (id: string, versionId?: string) =>
-    `${API_BASE}/assets/${id}/download${versionId ? `?version_id=${versionId}` : ''}`,
-
-  // Media Forensics
+  // AI Content Detection (Images, Videos, Documents, Text, URLs)
   analyzeMedia: (formData: FormData) =>
     request<{
       job_id: string;
       status: string;
-      category: 'image' | 'video';
-      result: ImageForensicResult | VideoForensicResult;
+      category: 'image' | 'video' | 'document';
+      filename?: string;
+      result: AnyForensicResult;
     }>('/media/analyze', {
       method: 'POST',
       body: formData,
     }),
 
+  analyzeText: (text: string, title = 'Pasted Text') =>
+    request<{
+      job_id: string;
+      status: string;
+      category: 'document';
+      filename?: string;
+      result: TextForensicResult;
+    }>('/media/analyze-text', {
+      method: 'POST',
+      body: JSON.stringify({ text, title }),
+    }),
+
+  analyzeUrl: (url: string) =>
+    request<{
+      job_id: string;
+      status: string;
+      category: 'image' | 'video' | 'document';
+      filename?: string;
+      result: AnyForensicResult;
+    }>('/media/analyze-url', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
+
   getAnalysis: (id: string) =>
     request<{
       id: string;
+      filename?: string;
       job_type: string;
       status: string;
       model_version: string;
       created_at: string;
       completed_at?: string;
       error_message?: string;
-      result: ImageForensicResult | VideoForensicResult | null;
+      result: AnyForensicResult | null;
     }>(`/media/analysis/${id}`),
 
   listAnalyses: () => request<any[]>('/media/analysis'),
 
-  getForensicPdfUrl: (id: string) => `${API_BASE}/media/analysis/${id}/pdf`,
-
-  // Content Protection & Watermarking
-  embedWatermark: (data: {
-    asset_id: string;
-    algorithm?: string;
-    visible_text?: string;
-    visible_opacity?: number;
-    visible_position?: string;
-    visible_color?: string;
-  }) =>
-    request<WatermarkEmbedResponse>('/protection/watermark', {
-      method: 'POST',
-      body: JSON.stringify(data),
+  deleteAnalysis: (id: string) =>
+    request<{ message: string }>(`/media/analysis/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
     }),
 
-  detectWatermark: (formData: FormData) =>
-    request<WatermarkDetectResult>('/protection/detect', {
-      method: 'POST',
-      body: formData,
-    }),
+  getForensicPdfPreview: (id: string) =>
+    fetchVerifiedPdfBlob(
+      `/media/analysis/${encodeURIComponent(id)}/pdf`,
+      `VERITY_Forensic_Report_${id.slice(0, 8)}.pdf`,
+    ),
 
-  getWatermarkedDownloadUrl: (watermarkId: string) =>
-    `${API_BASE}/protection/watermarked/${watermarkId}/download`,
+  downloadForensicPdf: (id: string) =>
+    downloadAuthenticatedFile(
+      `/media/analysis/${encodeURIComponent(id)}/pdf`,
+      `VERITY_Forensic_Report_${id.slice(0, 8)}.pdf`
+    ),
 
-  // Matching & Reuse
-  checkReuse: (formData: FormData) =>
-    request<ReuseCheckResult>('/matches/check', {
-      method: 'POST',
-      body: formData,
-    }),
-
+  // Side-by-Side Media Comparison
   compareFiles: (formData: FormData) =>
     request<any>('/matches/compare', {
       method: 'POST',
       body: formData,
     }),
-
-  listMatchEvents: () => request<any[]>('/matches/events'),
-
-  // Monitoring
-  checkUrl: (target_url: string, match_threshold = 0.70) =>
-    request<any>('/monitoring/check-url', {
-      method: 'POST',
-      body: JSON.stringify({ target_url, match_threshold }),
-    }),
-
-  createMonitoringSource: (data: { source_type: string; source_configuration: any }) =>
-    request<any>('/monitoring/sources', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
-
-  listMonitoringSources: () => request<any[]>('/monitoring/sources'),
-
-  listMonitoringAlerts: (status_filter?: string) =>
-    request<any[]>(`/monitoring/alerts${status_filter ? `?status_filter=${status_filter}` : ''}`),
-
-  updateAlertStatus: (id: string, new_status: string) =>
-    request<{ message: string }>(`/monitoring/alerts/${id}/status?new_status=${encodeURIComponent(new_status)}`, {
-      method: 'PATCH',
-    }),
-
-  // Blockchain
-  anchorAsset: (asset_id: string, version_id?: string) =>
-    request<BlockchainRecord>('/blockchain/anchor', {
-      method: 'POST',
-      body: JSON.stringify({ asset_id, version_id }),
-    }),
-
-  listBlockchainRecords: () => request<BlockchainRecord[]>('/blockchain/records'),
-
-  verifyBlockchainCommitment: (commitment_or_tx: string) =>
-    request<any>(`/blockchain/verify?commitment_or_tx=${encodeURIComponent(commitment_or_tx)}`, {
-      method: 'POST',
-    }),
-
-  // Verification
-  verifyFile: (formData: FormData) =>
-    request<any>('/verify', {
-      method: 'POST',
-      body: formData,
-    }),
-
-  getPublicVerification: (asset_uuid: string) =>
-    request<any>(`/verify/${encodeURIComponent(asset_uuid)}`),
 };
-

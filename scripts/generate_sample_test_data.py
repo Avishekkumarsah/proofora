@@ -168,6 +168,154 @@ def generate_watermarked_and_matching_images(base_img: Image.Image):
     print(f"[OK] Generated: {var_path} (Slightly altered variant for perceptual pHash)")
 
 
+def generate_ela_tampered_image(base_img: Image.Image):
+    """9. Generate a spliced image with mismatched JPEG compression levels for ELA detection."""
+    # Recompress base at low quality (55), then paste a sharp high-contrast uncompressed patch
+    buf = io.BytesIO()
+    base_img.save(buf, "JPEG", quality=55)
+    buf.seek(0)
+    low_q = Image.open(buf).convert("RGB")
+
+    # Create high-frequency uncompressed composite patch
+    patch_arr = np.random.randint(20, 235, (180, 220, 3), dtype=np.uint8)
+    patch = Image.fromarray(patch_arr, "RGB")
+    low_q.paste(patch, (210, 150))
+
+    out_path = os.path.join(output_dir, "09_tampered_splice_ela.jpg")
+    low_q.save(out_path, "JPEG", quality=98)
+    print(f"[OK] Generated: {out_path} (ELA localized splice test)")
+
+
+def generate_lsb_stego_image(base_img: Image.Image):
+    """10. Generate lossless PNG with embedded LSB steganography payload."""
+    steg_payload = "VERITY-STEG-DEMO26"
+    steg_img = watermark_engine.embed_lsb_steganography(base_img.resize((320, 320)), steg_payload)
+    out_path = os.path.join(output_dir, "10_lsb_stego_asset.png")
+    steg_img.save(out_path, "PNG")
+    print(f"[OK] Generated: {out_path} (Contains LSB stego payload: '{steg_payload}')")
+
+
+def generate_video_variant():
+    """11. Generate a modified variant of 03_sample_test_video.mp4 for video keyframe comparison."""
+    ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+    src_path = os.path.join(output_dir, "03_sample_test_video.mp4")
+    out_path = os.path.join(output_dir, "11_video_variant_for_matching.mp4")
+    cmd = [
+        ffmpeg_exe,
+        "-y",
+        "-i", src_path,
+        "-vf", "eq=brightness=0.05:contrast=1.08",
+        "-c:v", "libx264",
+        "-pix_fmt", "yuv420p",
+        out_path,
+    ]
+    subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+    print(f"[OK] Generated: {out_path} ({os.path.getsize(out_path) / 1024:.1f} KB)")
+
+
+def generate_docx_and_txt_samples():
+    """12, 13 & 14. Generate DOCX original, DOCX revision, and TXT samples."""
+    import docx
+
+    shared_para_1 = (
+        "Digital content provenance systems establish tamper-evident cryptographic commitments "
+        "over original media files, authorship statements, and derivative revisions without exposing "
+        "sensitive creator metadata on public ledgers."
+    )
+    shared_para_2 = (
+        "Perceptual hashing and n-gram lexical shingling allow platforms to detect near-duplicate "
+        "media and modified document revisions even when formatting or compression changes occur."
+    )
+
+    doc1 = docx.Document()
+    doc1.add_heading("VERITY Authorship & Provenance Policy", level=1)
+    doc1.add_paragraph(shared_para_1)
+    doc1.add_paragraph(shared_para_2)
+    p1 = os.path.join(output_dir, "12_document_original.docx")
+    doc1.save(p1)
+    print(f"[OK] Generated: {p1}")
+
+    doc2 = docx.Document()
+    doc2.add_heading("VERITY Authorship & Provenance Policy (Revised Edition)", level=1)
+    doc2.add_paragraph(shared_para_1)
+    doc2.add_paragraph(shared_para_2)
+    doc2.add_paragraph("Appendix Note: Additional audit guidelines for third-party verifiers.")
+    p2 = os.path.join(output_dir, "13_document_revised.docx")
+    doc2.save(p2)
+    print(f"[OK] Generated: {p2}")
+
+    txt_path = os.path.join(output_dir, "14_document_notes.txt")
+    with open(txt_path, "w", encoding="utf-8") as f:
+        f.write(
+            "VERITY Plain Text Provenance Sample\n"
+            + shared_para_1 + "\n"
+            + shared_para_2 + "\n"
+        )
+    print(f"[OK] Generated: {txt_path}")
+
+
+def generate_ai_vs_human_documents():
+    """15, 16, 17 & 18. Generate AI-written vs Human-written PDF/DOCX/TXT samples."""
+    import docx
+
+    ai_essay = (
+        "In the evolving digital landscape, artificial intelligence plays a crucial role in transforming "
+        "how modern organizations process and verify information. Furthermore, it is important to note "
+        "that automated systems provide a comprehensive overview of complex datasets across multiple domains. "
+        "Moreover, these technological advancements serve as a testament to computational efficiency and scalability. "
+        "Additionally, stakeholders must carefully balance innovation with ethical governance frameworks. "
+        "Consequently, adopting transparent verification pipelines remains essential in today's digital ecosystem."
+    )
+
+    human_notes = (
+        "Okay so I finally got the test server running after lunch, though my laptop fan sounded like a jet engine "
+        "for two minutes straight. Turns out I had left an old terminal open on port 8000 from yesterday! "
+        "Once I killed that process, everything booted right up. Still need to check why the third video clip "
+        "had weird lighting around the corners—probably just my phone camera struggling indoors."
+    )
+
+    # 15. AI Essay PDF
+    ai_pdf = os.path.join(output_dir, "15_ai_generated_essay.pdf")
+    c = canvas.Canvas(ai_pdf, pagesize=letter)
+    c.setFont("Helvetica-Bold", 14)
+    c.drawString(72, 730, "The Role of Artificial Intelligence in Modern Organizations")
+    c.setFont("Helvetica", 10)
+    y = 700
+    words = ai_essay.split()
+    line = ""
+    for w in words:
+        if len(line) + len(w) + 1 > 85:
+            c.drawString(72, y, line)
+            y -= 16
+            line = w
+        else:
+            line = f"{line} {w}".strip()
+    if line:
+        c.drawString(72, y, line)
+    c.save()
+    print(f"[OK] Generated: {ai_pdf}")
+
+    # 16. AI Article DOCX
+    ai_docx = os.path.join(output_dir, "16_ai_generated_article.docx")
+    d = docx.Document()
+    d.add_heading("Artificial Intelligence Governance Overview", level=1)
+    d.add_paragraph(ai_essay)
+    d.save(ai_docx)
+    print(f"[OK] Generated: {ai_docx}")
+
+    # 17. AI Sample TXT
+    ai_txt = os.path.join(output_dir, "17_ai_generated_sample.txt")
+    with open(ai_txt, "w", encoding="utf-8") as f:
+        f.write(ai_essay + "\n")
+    print(f"[OK] Generated: {ai_txt}")
+
+    # 18. Human Notes TXT
+    hu_txt = os.path.join(output_dir, "18_human_written_notes.txt")
+    with open(hu_txt, "w", encoding="utf-8") as f:
+        f.write(human_notes + "\n")
+    print(f"[OK] Generated: {hu_txt}")
+
+
 def main():
     print("=" * 70)
     print("        CREATING VERITY TESTING DATASET")
@@ -177,6 +325,11 @@ def main():
     generate_sample_video()
     generate_whitepapers()
     generate_watermarked_and_matching_images(base_img)
+    generate_ela_tampered_image(base_img)
+    generate_lsb_stego_image(base_img)
+    generate_video_variant()
+    generate_docx_and_txt_samples()
+    generate_ai_vs_human_documents()
     print("=" * 70)
     print(f"SUCCESS: All sample test files are ready in:\n  {output_dir}")
     print("=" * 70)

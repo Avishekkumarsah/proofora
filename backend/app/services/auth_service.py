@@ -5,7 +5,6 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.security import verify_password, hash_password, decode_access_token
 from app.models.user import User
-from app.models.audit import AuditLog
 from app.schemas.user import UserRegister
 
 security_bearer = HTTPBearer(auto_error=False)
@@ -32,16 +31,6 @@ def register_user(db: Session, data: UserRegister) -> User:
         account_status="active"
     )
     db.add(user)
-    db.flush()
-
-    audit = AuditLog(
-        user_id=user.id,
-        event_type="user_registered",
-        entity_type="user",
-        entity_id=user.id,
-        event_metadata=f'{{"email": "{user.email}", "role": "{user.role}"}}'
-    )
-    db.add(audit)
     db.commit()
     db.refresh(user)
     return user
@@ -95,6 +84,22 @@ def get_current_user(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User account is inactive."
         )
+    return user
+
+
+def get_optional_current_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_bearer),
+    db: Session = Depends(get_db)
+) -> Optional[User]:
+    """Return authenticated User when a valid Bearer token is provided, else None."""
+    if not credentials:
+        return None
+    payload = decode_access_token(credentials.credentials)
+    if not payload or "sub" not in payload:
+        return None
+    user = db.query(User).filter(User.id == payload["sub"]).first()
+    if not user or user.account_status != "active":
+        return None
     return user
 
 

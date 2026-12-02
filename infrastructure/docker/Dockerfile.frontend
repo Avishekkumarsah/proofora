@@ -1,19 +1,19 @@
-# Build stage
+# Build stage (expects build context at repository root)
 FROM node:20-alpine AS builder
 
 WORKDIR /app
 
-COPY package*.json ./
-RUN npm install
+COPY frontend/package*.json ./
+RUN npm ci || npm install
 
-COPY . .
+COPY frontend/ .
 RUN npm run build
 
 # Production stage using Nginx
 FROM nginx:alpine
 
 COPY --from=builder /app/dist /usr/share/nginx/html
-COPY ../infrastructure/docker/nginx.conf /etc/nginx/conf.d/default.conf
+COPY infrastructure/docker/nginx.conf /etc/nginx/conf.d/default.conf
 
 EXPOSE 80
 

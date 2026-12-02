@@ -28,6 +28,17 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def init_db() -> None:
-    """Create all tables in the database."""
+    """Create all tables in the database and apply lightweight column upgrades."""
+    import app.models  # noqa: F401 - ensure all ORM models are registered on Base.metadata
     Base.metadata.create_all(bind=engine)
+    # Lightweight additive column check for existing local SQLite databases
+    if is_sqlite:
+        from sqlalchemy import inspect, text
+        inspector = inspect(engine)
+        table_names = set(inspector.get_table_names())
+        if "analysis_jobs" in table_names:
+            cols = {c["name"] for c in inspector.get_columns("analysis_jobs")}
+            if "filename" not in cols:
+                with engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE analysis_jobs ADD COLUMN filename VARCHAR(255)"))
 

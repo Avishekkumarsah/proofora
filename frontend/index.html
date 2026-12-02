@@ -8,7 +8,6 @@
         navigator.serviceWorker.getRegistrations().then(function (registrations) {
           for (var reg of registrations) {
             reg.unregister();
-            console.log('Unregistered zombie service worker:', reg);
           }
         });
         if (window.caches) {
@@ -20,13 +19,13 @@
     </script>
     <link rel="icon" type="image/svg+xml" href="/shield.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>VERITY • AI Media Forensics & Content Provenance Platform</title>
-    <meta name="description" content="AI Media Forensics, Digital Authorship Claims, Watermarking, Steganography, Reuse Detection, and Blockchain Anchoring." />
+    <title>VERITY • AI Detector</title>
+    <meta name="description" content="AI Detector for images, videos, documents, text, and public URLs." />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
   </head>
-  <body class="bg-[#0B132B] text-slate-100 min-h-screen font-sans selection:bg-[#00E5FF]/20 selection:text-[#00E5FF]">
+  <body class="bg-[#07081A] text-slate-100 min-h-screen font-sans selection:bg-[#00E5FF]/20 selection:text-[#00E5FF]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

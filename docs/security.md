@@ -2,7 +2,7 @@
 
 ## 1. Untrusted Upload Handling
 - **Magic Byte Verification**: Never trusts filename extensions. Files are validated using binary headers (PNG `\x89PNG\r\n\x1a\n`, JPEG `\xff\xd8\xff`, PDF `%PDF-`, DOCX `PK\x03\x04`, MP4 `ftyp`, etc.).
-- **Size Bounds**: Strictly enforced upload limits (`MAX_UPLOAD_SIZE_BYTES = 50MB`).
+- **Size Bounds**: Strictly enforced upload limits (`MAX_UPLOAD_SIZE_BYTES = 200MB`).
 - **Path Traversal Protection**: Storage service sanitizes all relative keys, rejecting directory traversal attempts (`..`, absolute paths outside storage root).
 - **Execution Prevention**: Uploaded assets are treated strictly as binary blobs; no uploaded file is executed in the server runtime.
 

@@ -21,10 +21,9 @@ def test_image_forensics_analysis():
     result = image_analyzer.analyze(file_bytes, "gradient_test.png")
 
     assert result.verdict in [
-        "Likely AI-generated",
-        "Possible manipulation",
-        "No strong indicators detected",
-        "Inconclusive"
+        "AI-Generated",
+        "Human",
+        "Human (Manipulated)",
     ]
     assert 0.0 <= result.confidence_score <= 1.0
     assert result.is_calibrated is True

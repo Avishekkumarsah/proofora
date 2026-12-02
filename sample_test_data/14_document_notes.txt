@@ -1,0 +1,3 @@
+VERITY Plain Text Provenance Sample
+Digital content provenance systems establish tamper-evident cryptographic commitments over original media files, authorship statements, and derivative revisions without exposing sensitive creator metadata on public ledgers.
+Perceptual hashing and n-gram lexical shingling allow platforms to detect near-duplicate media and modified document revisions even when formatting or compression changes occur.

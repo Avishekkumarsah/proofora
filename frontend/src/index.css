@@ -4,7 +4,33 @@
 
 @layer base {
   body {
-    @apply bg-verity-dark text-slate-100 antialiased font-sans;
+    @apply bg-[#07081A] text-slate-100 antialiased font-sans;
+  }
+
+  button, a, input, select, textarea {
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00E5FF]/50;
+  }
+}
+
+@layer components {
+  .verity-card {
+    @apply bg-[#0C0F26]/95 border border-[#1E2347] rounded-2xl shadow-xl shadow-black/30;
+  }
+
+  .verity-panel {
+    @apply bg-[#121633]/85 border border-[#242A54] rounded-xl;
+  }
+
+  .verity-input {
+    @apply w-full bg-[#101430] border border-[#262C58] rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 transition-colors focus:border-[#00E5FF];
+  }
+
+  .verity-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#00E5FF] to-[#3B82F6] hover:brightness-110 disabled:opacity-40 disabled:pointer-events-none text-[#06091A] font-semibold text-xs transition-all shadow-md shadow-[#00E5FF]/15;
+  }
+
+  .verity-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-[#131736] hover:bg-[#1B204A] disabled:opacity-40 disabled:pointer-events-none border border-[#2A3163] text-xs font-medium text-slate-200 transition-colors;
   }
 }
 
@@ -14,21 +40,12 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #0B132B;
+  background: #080F24;
 }
 ::-webkit-scrollbar-thumb {
-  background: #2A365D;
+  background: #243258;
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: #00E5FF;
 }
-
-.glow-accent {
-  box-shadow: 0 0 20px -5px rgba(0, 229, 255, 0.25);
-}
-
-.glow-card {
-  box-shadow: 0 4px 20px -2px rgba(11, 19, 43, 0.6);
-}
-

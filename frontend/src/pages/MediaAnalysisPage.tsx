@@ -1,315 +1,903 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import {
-  Cpu,
-  UploadCloud,
-  FileImage,
-  Video,
-  CheckCircle,
+  Activity,
   AlertCircle,
-  Loader2,
+  Camera,
+  CheckCircle2,
+  Clock,
   FileText,
-  ShieldAlert,
-  ArrowRight
+  Globe,
+  ImagePlus,
+  Loader2,
+  Sparkles,
+  Tag,
+  Type,
+  UploadCloud,
 } from 'lucide-react';
-import { api } from '../services/api';
-import { ImageForensicResult, VideoForensicResult } from '../types';
+import { api, AnyForensicResult } from '../services/api';
+import { ImageForensicResult, VideoForensicResult, TextForensicResult } from '../types';
+import { FileDropzone } from '../components/FileDropzone';
+import { CopyButton } from '../components/CopyButton';
+import { PdfPreviewModal } from '../components/PdfPreviewModal';
+import { useToast } from '../components/Toast';
+
+type InputMode = 'file' | 'text' | 'url';
 
 export const MediaAnalysisPage: React.FC = () => {
+  const [inputMode, setInputMode] = useState<InputMode>('file');
   const [file, setFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
+  const [pastedText, setPastedText] = useState('');
+  const [targetUrl, setTargetUrl] = useState('');
+  const [scannedUrlPreview, setScannedUrlPreview] = useState<string | null>(null);
+  const [previewBroken, setPreviewBroken] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState<{ url: string; filename: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [analysisResult, setAnalysisResult] = useState<{
     job_id: string;
-    category: 'image' | 'video';
-    result: ImageForensicResult | VideoForensicResult;
+    category: 'image' | 'video' | 'document';
+    filename?: string;
+    result: AnyForensicResult;
   } | null>(null);
 
+  const { id } = useParams<{ id?: string }>();
   const navigate = useNavigate();
+  const { showToast } = useToast();
 
-  const handleFileChange = (selectedFile: File) => {
-    setFile(selectedFile);
+  const { data: recentAnalyses = [], refetch: refetchAnalyses } = useQuery({
+    queryKey: ['analysesList'],
+    queryFn: () => api.listAnalyses(),
+  });
+
+  useEffect(() => {
+    if (file && (file.type.startsWith('image/') || file.type.startsWith('video/'))) {
+      const objUrl = URL.createObjectURL(file);
+      setFilePreviewUrl(objUrl);
+      setPreviewBroken(false);
+      return () => URL.revokeObjectURL(objUrl);
+    }
+    setFilePreviewUrl(null);
+  }, [file]);
+
+  useEffect(() => {
+    if (!id) return;
+    let active = true;
+    setAnalyzing(true);
     setError(null);
-    setAnalysisResult(null);
+    setScannedUrlPreview(null);
+    setPreviewBroken(false);
+    api.getAnalysis(id)
+      .then((job) => {
+        if (!active || !job.result) return;
+        const category: 'image' | 'video' | 'document' =
+          job.job_type === 'video_forensics'
+            ? 'video'
+            : job.job_type === 'ai_text_forensics'
+            ? 'document'
+            : 'image';
+        setAnalysisResult({ job_id: job.id, category, filename: job.filename, result: job.result });
+      })
+      .catch((err: any) => {
+        if (active) setError(err.message || 'Failed to load analysis job.');
+      })
+      .finally(() => {
+        if (active) setAnalyzing(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [id]);
 
-    if (selectedFile.type.startsWith('image/')) {
-      const url = URL.createObjectURL(selectedFile);
-      setPreviewUrl(url);
-    } else {
-      setPreviewUrl(null);
+  const handleFileSelect = (selected: File | null) => {
+    setFile(selected);
+    setScannedUrlPreview(null);
+    setPreviewBroken(false);
+    setError(null);
+    if (selected) {
+      setAnalysisResult(null);
     }
   };
 
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      handleFileChange(e.dataTransfer.files[0]);
-    }
+  const handleResetScan = () => {
+    setFile(null);
+    setPastedText('');
+    setTargetUrl('');
+    setScannedUrlPreview(null);
+    setPreviewBroken(false);
+    setAnalysisResult(null);
+    setError(null);
+    if (id) navigate('/');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!file) return;
+    setError(null);
+    setPreviewBroken(false);
+
+    if (inputMode === 'file' && !file) return;
+    if (inputMode === 'text' && pastedText.trim().length < 20) {
+      setError('Please paste at least 20 characters of text to analyze.');
+      return;
+    }
+    if (inputMode === 'url' && !targetUrl.trim()) return;
 
     setAnalyzing(true);
-    setError(null);
-
-    const formData = new FormData();
-    formData.append('file', file);
-
     try {
-      const res = await api.analyzeMedia(formData);
+      let res;
+      if (inputMode === 'file' && file) {
+        setScannedUrlPreview(null);
+        const formData = new FormData();
+        formData.append('file', file);
+        res = await api.analyzeMedia(formData);
+      } else if (inputMode === 'text') {
+        setScannedUrlPreview(null);
+        res = await api.analyzeText(pastedText.trim());
+      } else {
+        const cleanUrl = targetUrl.trim();
+        res = await api.analyzeUrl(cleanUrl);
+        setScannedUrlPreview(cleanUrl);
+      }
       setAnalysisResult(res);
+      refetchAnalyses();
+      showToast('AI detection complete', 'success');
     } catch (err: any) {
-      setError(err.message || 'Forensic analysis failed.');
+      setError(err.message || 'AI detection failed.');
     } finally {
       setAnalyzing(false);
     }
   };
 
+  const handleOpenPdfPreview = async (jobId: string) => {
+    setDownloadingPdf(true);
+    try {
+      if (pdfPreview) {
+        URL.revokeObjectURL(pdfPreview.url);
+      }
+      const next = await api.getForensicPdfPreview(jobId);
+      setPdfPreview(next);
+    } catch (err: any) {
+      showToast(err.message || 'Failed to open PDF report', 'error');
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  const handleTriggerPdfDownload = () => {
+    if (!pdfPreview) return;
+    const link = document.createElement('a');
+    link.href = pdfPreview.url;
+    link.download = pdfPreview.filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    showToast('Forensic PDF report downloaded', 'success');
+  };
+
+  const handleClosePdfPreview = () => {
+    if (pdfPreview) {
+      URL.revokeObjectURL(pdfPreview.url);
+    }
+    setPdfPreview(null);
+  };
+
+  const activePreviewUrl =
+    analysisResult && !previewBroken
+      ? filePreviewUrl || (analysisResult.category !== 'document' ? scannedUrlPreview : null)
+      : null;
+
   return (
-    <div className="space-y-8">
-      {/* Header */}
-      <div className="space-y-1.5">
-        <div className="inline-flex items-center space-x-2 text-xs font-mono text-[#00E5FF]">
-          <Cpu className="h-3.5 w-3.5" />
-          <span>MODULE A • MULTI-MODAL FORENSICS</span>
-        </div>
-        <h1 className="text-2xl font-bold text-white tracking-tight">AI Media Forensics & Authenticity Analysis</h1>
-        <p className="text-xs text-slate-400">
-          Upload images (PNG, JPEG, WEBP) or videos (MP4, MOV, WEBM) for frequency-domain FFT examination,
-          Error Level Analysis (ELA), EXIF consistency checks, and calibrated AI generation estimation.
+    <div className="max-w-4xl mx-auto space-y-6 pb-8">
+      {/* Centered Minimal Hero Title */}
+      <div className="text-center space-y-1.5 pt-1">
+        <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+          AI Detector
+        </h1>
+        <p className="text-xs sm:text-sm text-slate-400">
+          Check if an image, video, document, text, or URL was generated by AI
         </p>
       </div>
 
-      <div className="grid lg:grid-cols-3 gap-8">
-        {/* Upload Form (1 col) */}
-        <div className="bg-[#0E1730] border border-[#1E2B4D] rounded-2xl p-6 space-y-6">
-          <h2 className="text-sm font-bold text-white flex items-center space-x-2">
-            <UploadCloud className="h-4 w-4 text-[#00E5FF]" />
-            <span>Select Media Asset</span>
-          </h2>
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={handleDrop}
-              className="border-2 border-dashed border-[#2A365D] hover:border-[#00E5FF]/60 rounded-xl p-6 text-center cursor-pointer transition-colors bg-[#0B132B]"
-              onClick={() => document.getElementById('media-upload-input')?.click()}
-            >
-              <input
-                id="media-upload-input"
-                type="file"
-                accept=".png,.jpg,.jpeg,.webp,.mp4,.mov,.webm"
-                className="hidden"
-                onChange={(e) => e.target.files?.[0] && handleFileChange(e.target.files[0])}
-              />
-              <div className="space-y-2">
-                <div className="h-12 w-12 rounded-full bg-[#152140] border border-[#2A365D] flex items-center justify-center mx-auto text-[#00E5FF]">
-                  {file?.type.startsWith('video') ? <Video className="h-6 w-6" /> : <FileImage className="h-6 w-6" />}
-                </div>
-                <div className="text-xs text-slate-300">
-                  <span className="font-semibold text-[#00E5FF]">Click to browse</span> or drag and drop
-                </div>
-                <p className="text-[10px] text-slate-500">PNG, JPEG, WEBP, MP4, MOV, WEBM (Max 200MB)</p>
-              </div>
-            </div>
-
-            {file && (
-              <div className="p-3 rounded-lg bg-[#152140] border border-[#2A365D] space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium text-white truncate max-w-[180px]">{file.name}</span>
-                  <span className="font-mono text-slate-400">{(file.size / (1024 * 1024)).toFixed(2)} MB</span>
-                </div>
-                {previewUrl && (
-                  <div className="mt-2 rounded-lg overflow-hidden border border-[#2A365D] max-h-48 flex items-center justify-center bg-black/40">
-                    <img src={previewUrl} alt="Preview" className="max-h-48 object-contain" />
-                  </div>
-                )}
-              </div>
-            )}
-
-            {error && (
-              <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start space-x-2">
-                <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={!file || analyzing}
-              className="w-full py-2.5 rounded-lg bg-[#00E5FF] hover:bg-[#00c8df] disabled:opacity-40 text-[#0B132B] font-bold text-xs transition-colors flex items-center justify-center space-x-2 shadow-md"
-            >
-              {analyzing ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Computing Forensic Signals...</span>
-                </>
-              ) : (
-                <>
-                  <Cpu className="h-4 w-4" />
-                  <span>Execute Forensic Analysis</span>
-                </>
-              )}
-            </button>
-          </form>
-
-          {/* Calibrated Categories Guide */}
-          <div className="border-t border-[#1E2B4D] pt-4 space-y-2">
-            <p className="text-[11px] font-bold text-slate-300">Calibrated Assessment Categories:</p>
-            <ul className="text-[10px] space-y-1 text-slate-400 font-mono">
-              <li><span className="text-rose-400">● Likely AI-generated:</span> Strong generative spectral roll-offs</li>
-              <li><span className="text-amber-400">● Possible manipulation:</span> Compression error variance</li>
-              <li><span className="text-emerald-400">● No strong indicators:</span> Natural camera distribution</li>
-              <li><span className="text-slate-400">● Inconclusive:</span> Indeterminate signal resolution</li>
-            </ul>
-          </div>
-        </div>
-
-        {/* Results Viewport (2 cols) */}
-        <div className="lg:col-span-2 space-y-6">
-          {analysisResult ? (
-            <div className="bg-[#0E1730] border border-[#1E2B4D] rounded-2xl p-6 lg:p-8 space-y-6">
-              {/* Verdict Banner */}
-              {(() => {
-                const res = analysisResult.result as any;
-                const verdict = res.verdict || res.overall_verdict;
-                const conf = res.confidence_score || res.average_ai_confidence;
-
-                const isAi = verdict.toLowerCase().includes('ai') || verdict.toLowerCase().includes('likely');
-                const isManip = verdict.toLowerCase().includes('manipulation');
-                const isClean = verdict.toLowerCase().includes('no strong');
-
-                const badgeBg = isAi ? 'bg-rose-500/10 border-rose-500/40 text-rose-300' :
-                  isManip ? 'bg-amber-500/10 border-amber-500/40 text-amber-300' :
-                  isClean ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-300' :
-                  'bg-slate-500/10 border-slate-500/40 text-slate-300';
-
+      {/* UPLOAD STAGE (cleanly hidden while viewing showcase result; click "Try Another" to return) */}
+      {!analysisResult ? (
+        <div className="max-w-2xl mx-auto space-y-5">
+          <div className="verity-card p-5 sm:p-6 space-y-4">
+            <div className="grid grid-cols-3 gap-1.5 bg-[#080A1C] p-1 rounded-xl border border-[#1E2347]">
+              {([
+                { id: 'file', label: 'File', icon: UploadCloud },
+                { id: 'text', label: 'Paste Text', icon: Type },
+                { id: 'url', label: 'URL', icon: Globe },
+              ] as Array<{ id: InputMode; label: string; icon: any }>).map((m) => {
+                const Icon = m.icon;
+                const active = inputMode === m.id;
                 return (
-                  <div className="space-y-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#1E2B4D] pb-6">
-                      <div>
-                        <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Assessment Verdict</span>
-                        <h2 className="text-xl font-bold text-white pt-1">{verdict}</h2>
-                        <p className="text-xs text-slate-400 font-mono pt-0.5">
-                          SHA-256: {res.exact_sha256?.substring(0, 24)}...
-                        </p>
-                      </div>
-
-                      <div className="flex items-center space-x-3">
-                        <div className={`px-4 py-2 rounded-xl border text-center font-mono ${badgeBg}`}>
-                          <span className="block text-[10px] text-slate-400">CONFIDENCE</span>
-                          <span className="text-lg font-bold">{(conf * 100).toFixed(1)}%</span>
-                        </div>
-                        <a
-                          href={api.getForensicPdfUrl(analysisResult.job_id)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="px-3 py-2 rounded-xl bg-[#152140] hover:bg-[#1C294B] border border-[#2A365D] text-xs font-semibold text-[#00E5FF] transition-colors flex items-center space-x-1.5"
-                        >
-                          <FileText className="h-4 w-4" />
-                          <span>PDF Report</span>
-                        </a>
-                      </div>
-                    </div>
-
-                    {/* Breakdown Signals */}
-                    {analysisResult.category === 'image' && (
-                      <div className="grid sm:grid-cols-3 gap-4 pt-2">
-                        {/* ELA */}
-                        <div className="p-4 rounded-xl bg-[#152140] border border-[#2A365D] space-y-1.5">
-                          <span className="text-[11px] font-semibold text-slate-300">Error Level (ELA)</span>
-                          <p className="text-lg font-bold text-white">
-                            {(res as ImageForensicResult).ela_analysis.mean_difference.toFixed(2)}
-                          </p>
-                          <p className="text-[10px] text-slate-400">
-                            {(res as ImageForensicResult).ela_analysis.potential_tampering_detected
-                              ? 'Localized variance detected'
-                              : 'Consistent error distribution'}
-                          </p>
-                        </div>
-
-                        {/* Frequency FFT */}
-                        <div className="p-4 rounded-xl bg-[#152140] border border-[#2A365D] space-y-1.5">
-                          <span className="text-[11px] font-semibold text-slate-300">Spectral Energy Ratio</span>
-                          <p className="text-lg font-bold text-white">
-                            {(res as ImageForensicResult).frequency_analysis.spectral_energy_ratio.toFixed(3)}
-                          </p>
-                          <p className="text-[10px] text-slate-400">
-                            {(res as ImageForensicResult).frequency_analysis.high_frequency_drop
-                              ? 'High-frequency roll-off (AI trait)'
-                              : 'Standard photographic spectrum'}
-                          </p>
-                        </div>
-
-                        {/* Metadata EXIF */}
-                        <div className="p-4 rounded-xl bg-[#152140] border border-[#2A365D] space-y-1.5">
-                          <span className="text-[11px] font-semibold text-slate-300">EXIF Metadata</span>
-                          <p className="text-sm font-bold text-white truncate">
-                            {(res as ImageForensicResult).metadata_analysis.camera_make || 'Stripped / None'}
-                          </p>
-                          <p className="text-[10px] text-slate-400">
-                            {(res as ImageForensicResult).metadata_analysis.exif_present
-                              ? 'Camera tags intact'
-                              : 'No camera signature detected'}
-                          </p>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Video Sampling Details */}
-                    {analysisResult.category === 'video' && (
-                      <div className="p-4 rounded-xl bg-[#152140] border border-[#2A365D] space-y-3">
-                        <span className="text-xs font-semibold text-white">Frame Sampling Metrics</span>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
-                          <div>
-                            <span className="text-slate-400 block text-[10px]">DURATION</span>
-                            <span className="text-white">{(res as VideoForensicResult).duration_seconds}s</span>
-                          </div>
-                          <div>
-                            <span className="text-slate-400 block text-[10px]">RESOLUTION</span>
-                            <span className="text-white">{(res as VideoForensicResult).resolution}</span>
-                          </div>
-                          <div>
-                            <span className="text-slate-400 block text-[10px]">SAMPLED FRAMES</span>
-                            <span className="text-white">{(res as VideoForensicResult).frames_sampled_count}</span>
-                          </div>
-                          <div>
-                            <span className="text-slate-400 block text-[10px]">TEMPORAL CONSISTENCY</span>
-                            <span className="text-white">{(res as VideoForensicResult).temporal_consistency_score * 100}%</span>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Limitations & Disclaimer */}
-                    <div className="p-4 rounded-xl bg-[#0B132B] border border-[#1E2B4D] space-y-2">
-                      <div className="flex items-center space-x-2 text-xs font-semibold text-slate-300">
-                        <ShieldAlert className="h-4 w-4 text-amber-400" />
-                        <span>Methodology Limitations</span>
-                      </div>
-                      <p className="text-[11px] text-slate-400 leading-relaxed">
-                        {res.disclaimer}
-                      </p>
-                    </div>
-                  </div>
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setInputMode(m.id);
+                      setError(null);
+                    }}
+                    className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium transition-colors ${
+                      active ? 'bg-[#191E46] text-[#00E5FF] shadow-sm' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{m.label}</span>
+                  </button>
                 );
-              })()}
+              })}
             </div>
-          ) : (
-            <div className="h-full min-h-[400px] border border-dashed border-[#1E2B4D] rounded-2xl flex flex-col items-center justify-center p-8 text-center text-slate-500 space-y-3 bg-[#0A1022]">
-              <Cpu className="h-12 w-12 text-slate-600" />
-              <p className="text-sm font-medium text-slate-400">No media analysis executed yet</p>
-              <p className="text-xs text-slate-500 max-w-sm">
-                Select an image or video on the left to inspect its frequency spectrum, compression artifacts, and authenticity indicators.
-              </p>
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {inputMode === 'file' && (
+                <FileDropzone
+                  file={file}
+                  onFileSelect={handleFileSelect}
+                  accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.tiff,.mp4,.mov,.webm,.avi,.mkv,.pdf,.docx,.txt"
+                  label="Drop image, video, or document"
+                  hint="PNG, JPG, WEBP, GIF, MP4, MOV, WEBM, PDF, DOCX, TXT (Max 200 MB)"
+                  compact={Boolean(file)}
+                />
+              )}
+
+              {inputMode === 'text' && (
+                <div className="space-y-2">
+                  <textarea
+                    rows={7}
+                    value={pastedText}
+                    onChange={(e) => setPastedText(e.target.value)}
+                    placeholder="Paste any article, essay, email, or response here (minimum ~50 words recommended for highest accuracy)..."
+                    className="verity-input resize-y min-h-[170px]"
+                  />
+                  <div className="flex justify-between text-[11px] font-mono text-slate-400">
+                    <span>{pastedText.trim() ? pastedText.trim().split(/\s+/).length : 0} words</span>
+                    <span>{pastedText.length} chars</span>
+                  </div>
+                </div>
+              )}
+
+              {inputMode === 'url' && (
+                <div className="space-y-2">
+                  <label className="block text-xs font-medium text-slate-300">
+                    Public Image, Video, PDF, or Article URL
+                  </label>
+                  <input
+                    type="url"
+                    required
+                    value={targetUrl}
+                    onChange={(e) => setTargetUrl(e.target.value)}
+                    placeholder="https://example.com/photo.jpg or article link"
+                    className="verity-input"
+                  />
+                  <p className="text-[11px] text-slate-500">
+                    Fetches the media or article text safely and runs AI detection automatically.
+                  </p>
+                </div>
+              )}
+
+              {error && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start space-x-2">
+                  <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={
+                  analyzing ||
+                  (inputMode === 'file' && !file) ||
+                  (inputMode === 'text' && pastedText.trim().length < 20) ||
+                  (inputMode === 'url' && !targetUrl.trim())
+                }
+                className="verity-btn-primary w-full py-3 text-sm"
+              >
+                {analyzing ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Analyzing with Multi-Model AI Engine...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-4 w-4" />
+                    <span>Detect AI vs Human</span>
+                  </>
+                )}
+              </button>
+            </form>
+          </div>
+
+          {recentAnalyses.length > 0 && (
+            <div className="verity-card p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                  <Clock className="h-3.5 w-3.5 text-[#00E5FF]" />
+                  <span>Recent Scans</span>
+                </span>
+                <Link to="/reports" className="text-[11px] font-mono text-[#00E5FF] hover:underline">
+                  View All History
+                </Link>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-2">
+                {recentAnalyses.slice(0, 4).map((item: any) => {
+                  const v = item.result_preview?.verdict || item.result_preview?.overall_verdict || 'Completed';
+                  const isAiPrev = String(v).toLowerCase().includes('ai-generated');
+                  return (
+                    <Link
+                      key={item.id}
+                      to={`/media-analysis/${item.id}`}
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#111530] border border-[#232852] hover:border-[#00E5FF]/50 transition-colors text-xs"
+                    >
+                      <span className="text-white font-medium truncate">{item.filename || 'Scan'}</span>
+                      <span
+                        className={`text-[10px] font-mono px-2 py-0.5 rounded-full flex-shrink-0 ${
+                          isAiPrev ? 'bg-rose-500/15 text-rose-300' : 'bg-emerald-500/15 text-emerald-300'
+                        }`}
+                      >
+                        {isAiPrev ? 'AI' : 'Human'}
+                      </span>
+                    </Link>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
-      </div>
+      ) : (
+        /* SHOWCASE REPORT VIEW */
+        (() => {
+          const res = analysisResult.result as any;
+          const verdict: string = res.verdict || res.overall_verdict || 'Human';
+          const aiProb: number =
+            res.ai_probability ?? res.average_ai_confidence ?? res.confidence_score ?? 0;
+          const conf: number = res.confidence_score ?? Math.max(aiProb, 1 - aiProb);
+          const aiPct = Math.min(100, Math.max(0, aiProb * 100));
+          const humanPct = Math.max(0, 100 - aiPct);
+
+          const vLow = verdict.toLowerCase();
+          const isAi = vLow.includes('ai-generated');
+          const isManipulated =
+            vLow.includes('manipulated') || vLow.includes('possible') || vLow.includes('mixed');
+          const displayVerdict = isAi ? 'AI-Generated' : isManipulated ? verdict : 'Human';
+          const winningScore = isAi ? aiPct : isManipulated ? conf * 100 : humanPct;
+          const confidenceTier = winningScore >= 80 ? 'High' : winningScore >= 62 ? 'Medium' : 'Low';
+
+          const noun =
+            analysisResult.category === 'video'
+              ? 'video'
+              : analysisResult.category === 'document'
+              ? 'content'
+              : 'image';
+          const overlayText = isAi
+            ? `This ${noun} is likely created by AI`
+            : isManipulated
+            ? `This ${noun} shows mixed or edited signals`
+            : `This ${noun} is likely real (Human)`;
+
+          const overlayBarCls = isAi
+            ? 'bg-gradient-to-r from-[#45171F]/90 via-[#5E2028]/85 to-[#7A232D]/90 border-rose-500/40'
+            : isManipulated
+            ? 'bg-gradient-to-r from-[#3F2E14]/90 via-[#59401B]/85 to-[#6E4E1F]/90 border-amber-500/40'
+            : 'bg-gradient-to-r from-[#263C1E]/90 via-[#1E472D]/85 to-[#165132]/90 border-emerald-500/40';
+
+          const solidBadgeCls = isAi
+            ? 'bg-rose-500 text-white'
+            : isManipulated
+            ? 'bg-amber-500 text-slate-950'
+            : 'bg-emerald-500 text-slate-950';
+
+          const textAccentCls = isAi
+            ? 'text-rose-400'
+            : isManipulated
+            ? 'text-amber-400'
+            : 'text-emerald-400';
+
+          const barColor = isAi
+            ? 'bg-gradient-to-r from-amber-400 to-rose-500'
+            : isManipulated
+            ? 'bg-amber-400'
+            : 'bg-emerald-400';
+
+          const keyFindings: string[] =
+            Array.isArray(res.key_findings) && res.key_findings.length > 0
+              ? res.key_findings
+              : analysisResult.category === 'image'
+              ? [
+                  ...(res.ml_ai_probability !== null && res.ml_ai_probability !== undefined
+                    ? [
+                        `Neural vision ensemble scored ${(res.ml_ai_probability * 100).toFixed(1)}% AI likelihood.`,
+                      ]
+                    : []),
+                  res.metadata_analysis?.camera_make
+                    ? `Camera EXIF metadata present (${res.metadata_analysis.camera_make} ${res.metadata_analysis.camera_model || ''}).`
+                    : 'No camera EXIF metadata found (typical of AI-generated exports and web downloads).',
+                  ...(res.frequency_analysis?.ai_generation_indicators || []),
+                ]
+              : [];
+
+          return (
+            <div className="space-y-4">
+              {/* 1. VISUAL SHOWCASE FRAME + FLOATING FROSTED VERDICT BAR */}
+              {activePreviewUrl ? (
+                <div className="relative rounded-2xl overflow-hidden border border-[#23274D] bg-[#050611] shadow-2xl">
+                  {analysisResult.category === 'video' ? (
+                    <video
+                      src={activePreviewUrl}
+                      controls
+                      onError={() => setPreviewBroken(true)}
+                      className="w-full max-h-[450px] object-contain mx-auto"
+                    />
+                  ) : (
+                    <img
+                      src={activePreviewUrl}
+                      alt={analysisResult.filename || 'Scanned image'}
+                      onError={() => setPreviewBroken(true)}
+                      className="w-full max-h-[450px] object-contain mx-auto"
+                    />
+                  )}
+
+                  {/* Frosted Bottom Verdict Bar matching DeepAI style */}
+                  <div className="p-3 sm:p-4 sm:absolute sm:inset-x-0 sm:bottom-0">
+                    <div
+                      className={`rounded-xl backdrop-blur-md border px-5 py-3 flex items-center justify-between gap-4 shadow-lg ${overlayBarCls}`}
+                    >
+                      <span className="text-sm sm:text-base font-medium text-white">
+                        {overlayText}
+                      </span>
+                      <div className="flex items-center gap-2.5 flex-shrink-0">
+                        <span className="text-xl sm:text-2xl font-extrabold text-white tabular-nums">
+                          {winningScore.toFixed(0)}%
+                        </span>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase tracking-wider ${solidBadgeCls}`}
+                        >
+                          {displayVerdict}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                /* Text / Document / History Item Hero Card */
+                <div className={`rounded-2xl border p-5 sm:p-6 shadow-2xl ${overlayBarCls}`}>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1.5 min-w-0">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-slate-200/80 block truncate">
+                        {analysisResult.filename || 'Analyzed Content'}
+                      </span>
+                      <h2 className="text-lg sm:text-xl font-bold text-white">{overlayText}</h2>
+                    </div>
+                    <div className="flex items-center gap-3 flex-shrink-0">
+                      <span className="text-3xl font-extrabold text-white tabular-nums">
+                        {winningScore.toFixed(0)}%
+                      </span>
+                      <span
+                        className={`px-3 py-1 rounded-lg text-[11px] font-mono font-bold uppercase tracking-wider ${solidBadgeCls}`}
+                      >
+                        {displayVerdict}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Disclaimer line cleanly under frame */}
+              <p className="text-[11px] text-slate-400 text-center px-2">{res.disclaimer}</p>
+
+              {/* 2. HORIZONTAL PILL SUMMARY & TRY ANOTHER / PDF ACTIONS */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <div className="px-3.5 py-1.5 rounded-full bg-[#0E1129] border border-[#252A54] flex items-center gap-2">
+                    <Activity className={`h-3.5 w-3.5 ${textAccentCls}`} />
+                    <span className="text-slate-400">AI Likelihood</span>
+                    <span className={`font-bold font-mono ${textAccentCls}`}>
+                      {aiPct.toFixed(1)}%
+                    </span>
+                  </div>
+                  <div className="px-3.5 py-1.5 rounded-full bg-[#0E1129] border border-[#252A54] flex items-center gap-2">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-slate-400" />
+                    <span className="text-slate-400">Confidence</span>
+                    <span className="font-bold text-white">{confidenceTier}</span>
+                  </div>
+                  <div className="px-3.5 py-1.5 rounded-full bg-[#0E1129] border border-[#252A54] flex items-center gap-2">
+                    <Tag className="h-3.5 w-3.5 text-slate-400" />
+                    <span className="text-slate-400">Classification</span>
+                    <span className={`font-bold ${textAccentCls}`}>{displayVerdict}</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleResetScan}
+                    className="px-4 py-1.5 rounded-full bg-[#111433] hover:bg-[#191E48] border border-[#323A74] text-xs font-medium text-white inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <ImagePlus className="h-3.5 w-3.5 text-[#00E5FF]" />
+                    <span>Try Another</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={downloadingPdf}
+                    onClick={() => handleOpenPdfPreview(analysisResult.job_id)}
+                    className="px-4 py-1.5 rounded-full bg-[#111433] hover:bg-[#191E48] border border-[#00E5FF]/35 text-xs font-medium text-[#00E5FF] inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    {downloadingPdf ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <FileText className="h-3.5 w-3.5" />
+                    )}
+                    <span>PDF Report</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 3. AI DETECTION HEATMAP & FORENSIC BREAKDOWN */}
+              <div className="rounded-2xl overflow-hidden border border-[#1E2347] bg-[#0B0E24] shadow-xl">
+                <div className="px-5 py-3 bg-gradient-to-r from-[#0F4C5C]/70 via-[#1D4ED8]/50 to-[#4C1D95]/65 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
+                  <span className="px-2.5 py-0.5 rounded bg-[#07081A]/80 border border-white/15 text-[10px] font-mono font-bold uppercase tracking-wider text-white">
+                    AI Detection Heatmap & Forensics
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {res.ml_model_used && (
+                      <span className="px-2 py-0.5 rounded bg-[#07081A]/75 text-[10px] font-mono text-[#00E5FF]">
+                        {res.ml_model_used}
+                      </span>
+                    )}
+                    {res.exact_sha256 && (
+                      <CopyButton
+                        value={res.exact_sha256}
+                        label="SHA-256"
+                        toastMessage="SHA-256 copied"
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-5 sm:p-6 space-y-5">
+                  {/* Dual AI vs Human Heatmap Meter */}
+                  <div className="verity-panel p-4 space-y-2">
+                    <div className="flex items-center justify-between text-[11px] font-mono">
+                      <span className="text-emerald-300">
+                        Human / Authentic: <strong className="text-white">{humanPct.toFixed(1)}%</strong>
+                      </span>
+                      <span className="text-slate-400 uppercase text-[10px]">
+                        Ensemble Signal Balance
+                      </span>
+                      <span className="text-rose-300">
+                        AI-Generated: <strong className="text-white">{aiPct.toFixed(1)}%</strong>
+                      </span>
+                    </div>
+                    <div className="h-2.5 rounded-full bg-[#07091B] border border-[#1E2347] overflow-hidden">
+                      <div
+                        className={`h-full ${barColor} transition-all`}
+                        style={{ width: `${Math.round(aiPct)}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* IMAGE DETAILS */}
+                  {analysisResult.category === 'image' &&
+                    (() => {
+                      const imgRes = res as ImageForensicResult;
+                      const mlP = imgRes.ml_ai_probability;
+                      const mlTag =
+                        mlP === undefined || mlP === null
+                          ? {
+                              text: 'Fallback',
+                              cls: 'text-slate-300 bg-slate-500/10 border-slate-500/30',
+                            }
+                          : mlP >= 0.65
+                          ? {
+                              text: 'AI Pattern',
+                              cls: 'text-rose-300 bg-rose-500/10 border-rose-500/30',
+                            }
+                          : mlP >= 0.45
+                          ? {
+                              text: 'Borderline',
+                              cls: 'text-amber-300 bg-amber-500/10 border-amber-500/30',
+                            }
+                          : {
+                              text: 'Natural',
+                              cls: 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30',
+                            };
+                      const exifOk = Boolean(
+                        imgRes.metadata_analysis.camera_make && imgRes.metadata_analysis.camera_model
+                      );
+
+                      return (
+                        <>
+                          {imgRes.generator_markers_found &&
+                            imgRes.generator_markers_found.length > 0 && (
+                              <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 space-y-1.5 text-xs">
+                                <span className="font-bold text-rose-200 block">
+                                  Explicit AI Generator Metadata Detected
+                                </span>
+                                <ul className="list-disc list-inside text-rose-200/90 space-y-0.5 text-[11px]">
+                                  {imgRes.generator_markers_found.map((m, i) => (
+                                    <li key={i}>{m}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
+                          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                            <div className="verity-panel p-4 space-y-1.5">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[11px] font-semibold text-slate-300 whitespace-nowrap">
+                                  Neural Ensemble
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded border text-[9px] font-mono ${mlTag.cls}`}
+                                >
+                                  {mlTag.text}
+                                </span>
+                              </div>
+                              <p className="text-lg font-bold text-white tabular-nums">
+                                {mlP !== undefined && mlP !== null
+                                  ? `${(mlP * 100).toFixed(1)}%`
+                                  : 'Signal Only'}
+                              </p>
+                              <p className="text-[11px] text-slate-400">3-model consensus</p>
+                            </div>
+
+                            <div className="verity-panel p-4 space-y-1.5">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[11px] font-semibold text-slate-300">
+                                  Error Level (ELA)
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded border text-[9px] font-mono ${
+                                    imgRes.ela_analysis.potential_tampering_detected
+                                      ? 'text-rose-300 bg-rose-500/10 border-rose-500/30'
+                                      : 'text-slate-300 bg-slate-500/10 border-slate-500/30'
+                                  }`}
+                                >
+                                  {imgRes.ela_analysis.potential_tampering_detected
+                                    ? 'Splice Risk'
+                                    : 'Uniform'}
+                                </span>
+                              </div>
+                              <p className="text-lg font-bold text-white tabular-nums">
+                                {imgRes.ela_analysis.mean_difference.toFixed(2)}
+                              </p>
+                              <p className="text-[11px] text-slate-400">
+                                {imgRes.ela_analysis.potential_tampering_detected
+                                  ? 'Localized tampering'
+                                  : 'Single-pass compression'}
+                              </p>
+                            </div>
+
+                            <div className="verity-panel p-4 space-y-1.5">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[11px] font-semibold text-slate-300">
+                                  Spectral Ratio
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded border text-[9px] font-mono ${
+                                    imgRes.frequency_analysis.high_frequency_drop
+                                      ? 'text-amber-300 bg-amber-500/10 border-amber-500/30'
+                                      : 'text-slate-300 bg-slate-500/10 border-slate-500/30'
+                                  }`}
+                                >
+                                  {imgRes.frequency_analysis.high_frequency_drop
+                                    ? 'Roll-off'
+                                    : 'Normal FFT'}
+                                </span>
+                              </div>
+                              <p className="text-lg font-bold text-white tabular-nums">
+                                {imgRes.frequency_analysis.spectral_energy_ratio.toFixed(3)}
+                              </p>
+                              <p className="text-[11px] text-slate-400">
+                                {imgRes.frequency_analysis.high_frequency_drop
+                                  ? 'High-freq roll-off'
+                                  : 'No GAN checkerboard'}
+                              </p>
+                            </div>
+
+                            <div className="verity-panel p-4 space-y-1.5">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1">
+                                  <Camera className="h-3.5 w-3.5 text-[#00E5FF]" />
+                                  <span>Camera / EXIF</span>
+                                </span>
+                                <span
+                                  className={`px-1.5 py-0.5 rounded border text-[9px] font-mono ${
+                                    exifOk
+                                      ? 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30'
+                                      : 'text-amber-300 bg-amber-500/10 border-amber-500/30'
+                                  }`}
+                                >
+                                  {exifOk ? 'Intact' : 'Absent'}
+                                </span>
+                              </div>
+                              <p className="text-sm font-bold text-white truncate">
+                                {imgRes.metadata_analysis.camera_make || 'No Camera Tag'}
+                              </p>
+                              <p className="text-[11px] text-slate-400 truncate">
+                                {imgRes.metadata_analysis.camera_model ||
+                                  (imgRes.metadata_analysis.exif_present
+                                    ? 'EXIF intact'
+                                    : 'No camera metadata')}
+                              </p>
+                            </div>
+                          </div>
+                        </>
+                      );
+                    })()}
+
+                  {/* VIDEO DETAILS */}
+                  {analysisResult.category === 'video' && (
+                    <div className="space-y-4">
+                      <div className="verity-panel p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">
+                        <div>
+                          <span className="text-slate-400 block text-[10px]">DURATION</span>
+                          <span className="text-white font-semibold">
+                            {(res as VideoForensicResult).duration_seconds}s
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block text-[10px]">RESOLUTION</span>
+                          <span className="text-white font-semibold">
+                            {(res as VideoForensicResult).resolution}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block text-[10px]">FRAMES SAMPLED</span>
+                          <span className="text-white font-semibold">
+                            {(res as VideoForensicResult).frames_sampled_count}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block text-[10px]">CONSISTENCY</span>
+                          <span className="text-white font-semibold">
+                            {((res as VideoForensicResult).temporal_consistency_score * 100).toFixed(1)}%
+                          </span>
+                        </div>
+                      </div>
+
+                      {(res as VideoForensicResult).sampled_frames_analysis?.length > 0 && (
+                        <div className="verity-panel p-4 space-y-2.5">
+                          <span className="text-xs font-semibold text-white block">
+                            Frame-by-Frame Neural Heatmap
+                          </span>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto text-[11px] font-mono">
+                            {(res as VideoForensicResult).sampled_frames_analysis.map((frame) => (
+                              <div
+                                key={frame.frame_number}
+                                className={`p-2 rounded-lg border ${
+                                  frame.is_suspicious
+                                    ? 'bg-rose-500/15 border-rose-500/35 text-rose-200'
+                                    : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
+                                }`}
+                              >
+                                <div className="flex justify-between">
+                                  <span>#{frame.frame_number}</span>
+                                  <span>{frame.timestamp_seconds}s</span>
+                                </div>
+                                <div className="text-[10px] opacity-85 mt-0.5">
+                                  AI: {(frame.ai_score * 100).toFixed(0)}%
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* TEXT / DOCUMENT DETAILS */}
+                  {analysisResult.category === 'document' && (
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5 text-xs font-mono">
+                        <div className="verity-panel p-3.5">
+                          <span className="text-[10px] text-slate-400 block">WORDS / SENTENCES</span>
+                          <span className="text-white font-bold">
+                            {(res as TextForensicResult).word_count} /{' '}
+                            {(res as TextForensicResult).sentence_count}
+                          </span>
+                        </div>
+                        <div className="verity-panel p-3.5">
+                          <span className="text-[10px] text-slate-400 block">NEURAL CLASSIFIER</span>
+                          <span className="text-white font-bold">
+                            {(res as TextForensicResult).ml_ai_probability !== null &&
+                            (res as TextForensicResult).ml_ai_probability !== undefined
+                              ? `${((res as TextForensicResult).ml_ai_probability! * 100).toFixed(1)}%`
+                              : 'Stylometric'}
+                          </span>
+                        </div>
+                        <div className="verity-panel p-3.5">
+                          <span className="text-[10px] text-slate-400 block">BURSTINESS</span>
+                          <span className="text-white font-bold">
+                            {(res as TextForensicResult).burstiness_score.toFixed(2)}
+                          </span>
+                        </div>
+                        <div className="verity-panel p-3.5">
+                          <span className="text-[10px] text-slate-400 block">LEXICAL DIVERSITY</span>
+                          <span className="text-white font-bold">
+                            {(res as TextForensicResult).lexical_diversity.toFixed(2)}
+                          </span>
+                        </div>
+                      </div>
+
+                      {(res as TextForensicResult).llm_pattern_hits?.length > 0 && (
+                        <div className="verity-panel p-4 space-y-2 text-xs">
+                          <span className="font-semibold text-white block">
+                            Common LLM Discourse Patterns Found
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {(res as TextForensicResult).llm_pattern_hits.map((hit, i) => (
+                              <span
+                                key={i}
+                                className="px-2 py-0.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] font-mono"
+                              >
+                                {hit}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {(res as TextForensicResult).segments?.length > 0 && (
+                        <div className="verity-panel p-4 space-y-2.5 text-xs">
+                          <span className="font-semibold text-white block">
+                            Passage Heatmap Breakdown
+                          </span>
+                          <div className="space-y-2 max-h-60 overflow-y-auto">
+                            {(res as TextForensicResult).segments.map((seg) => (
+                              <div
+                                key={seg.index}
+                                className={`p-3 rounded-xl border text-[11px] space-y-1 ${
+                                  seg.label === 'ai'
+                                    ? 'bg-rose-500/10 border-rose-500/30'
+                                    : seg.label === 'mixed'
+                                    ? 'bg-amber-500/10 border-amber-500/30'
+                                    : 'bg-emerald-500/5 border-emerald-500/25'
+                                }`}
+                              >
+                                <div className="flex justify-between font-mono text-[10px]">
+                                  <span className="text-slate-400">Segment #{seg.index}</span>
+                                  <span className="font-bold uppercase text-white">
+                                    {seg.label} ({(seg.ai_probability * 100).toFixed(0)}%)
+                                  </span>
+                                </div>
+                                <p className="text-slate-200 leading-relaxed">{seg.excerpt}</p>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Why This Verdict Was Reached */}
+                  {keyFindings.length > 0 && (
+                    <div className="verity-panel p-4 space-y-2 text-xs">
+                      <span className="font-semibold text-white block">
+                        Why This Verdict Was Reached
+                      </span>
+                      <ul className="space-y-1 text-slate-300 list-disc list-inside text-[11px] leading-relaxed">
+                        {keyFindings.map((finding, idx) => (
+                          <li key={`kf-${idx}`}>{finding}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })()
+      )}
+
+      <PdfPreviewModal
+        preview={pdfPreview}
+        onClose={handleClosePdfPreview}
+        onDownload={handleTriggerPdfDownload}
+      />
     </div>
   );
 };
-

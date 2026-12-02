@@ -1,12 +1,12 @@
 import io
+import os
 import re
-from typing import List, Dict, Any, Optional, Tuple
+import subprocess
+import tempfile
+from typing import List
 import numpy as np
 from PIL import Image
 from scipy.fftpack import dct
-from sqlalchemy.orm import Session
-from app.models.asset import AssetVersion
-from app.models.matching import FileFingerprint
 
 
 # --- Image Perceptual Hashing ---
@@ -14,10 +14,9 @@ from app.models.matching import FileFingerprint
 def compute_ahash(image: Image.Image, hash_size: int = 8) -> str:
     """Average hash (aHash). Fast frequency-independent hash."""
     img = image.convert("L").resize((hash_size, hash_size), Image.Resampling.LANCZOS)
-    pixels = np.array(img.getdata(), dtype=np.float32)
+    pixels = np.asarray(img, dtype=np.float32).flatten()
     avg = pixels.mean()
     diff = pixels > avg
-    # Convert bool array to hex string
     hex_str = "".join(f"{b:02x}" for b in np.packbits(diff))
     return hex_str
 
@@ -25,7 +24,7 @@ def compute_ahash(image: Image.Image, hash_size: int = 8) -> str:
 def compute_dhash(image: Image.Image, hash_size: int = 8) -> str:
     """Difference hash (dHash). Tracks horizontal gradients."""
     img = image.convert("L").resize((hash_size + 1, hash_size), Image.Resampling.LANCZOS)
-    pixels = np.array(img, dtype=np.float32)
+    pixels = np.asarray(img, dtype=np.float32)
     diff = pixels[:, 1:] > pixels[:, :-1]
     hex_str = "".join(f"{b:02x}" for b in np.packbits(diff.flatten()))
     return hex_str
@@ -38,11 +37,9 @@ def compute_phash(image: Image.Image, hash_size: int = 8, highfreq_factor: int =
     """
     img_size = hash_size * highfreq_factor
     img = image.convert("L").resize((img_size, img_size), Image.Resampling.LANCZOS)
-    pixels = np.array(img, dtype=np.float32)
+    pixels = np.asarray(img, dtype=np.float32)
 
-    # 2D DCT
     dct_matrix = dct(dct(pixels, axis=0, norm="ortho"), axis=1, norm="ortho")
-    # Low frequency 8x8 block (excluding DC coefficient at 0,0)
     low_freq = dct_matrix[:hash_size, :hash_size]
     med = np.median(low_freq[1:, 1:])  # exclude DC term
     diff = low_freq > med
@@ -58,7 +55,57 @@ def hamming_distance(hex1: str, hex2: str) -> int:
         xor = val1 ^ val2
         return bin(xor).count("1")
     except Exception:
-        return 64  # Max distance for 64-bit hash
+        return 64
+
+
+# --- Video Keyframe Perceptual Hashing ---
+
+def compute_video_keyframe_phashes(video_bytes: bytes, max_frames: int = 6) -> List[str]:
+    """Sample periodic keyframes from video bytes via FFmpeg and compute pHashes."""
+    try:
+        import imageio_ffmpeg
+        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return []
+
+    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
+        tmp.write(video_bytes)
+        tmp_video = tmp.name
+
+    temp_dir = tempfile.mkdtemp(prefix="verity_vfp_")
+    phashes: List[str] = []
+    try:
+        output_pattern = os.path.join(temp_dir, "kf_%04d.jpg")
+        cmd = [
+            ffmpeg_exe, "-y", "-i", tmp_video,
+            "-vf", "fps=1",
+            "-vframes", str(max_frames),
+            "-q:v", "2",
+            output_pattern,
+        ]
+        subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        for fname in sorted(f for f in os.listdir(temp_dir) if f.endswith(".jpg")):
+            fpath = os.path.join(temp_dir, fname)
+            try:
+                with Image.open(fpath) as img:
+                    phashes.append(compute_phash(img))
+            finally:
+                try:
+                    os.remove(fpath)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    finally:
+        try:
+            os.remove(tmp_video)
+        except Exception:
+            pass
+        try:
+            os.rmdir(temp_dir)
+        except Exception:
+            pass
+    return phashes
 
 
 # --- Document Text Fingerprinting & N-Grams ---
@@ -95,8 +142,7 @@ def extract_text_from_bytes(file_bytes: bytes, mime_type: str) -> str:
 def normalize_text(text: str) -> List[str]:
     """Tokenize and normalize text for similarity comparison."""
     clean = re.sub(r"[^\w\s]", "", text.lower())
-    tokens = clean.split()
-    return tokens
+    return clean.split()
 
 
 def generate_ngrams(tokens: List[str], n: int = 5) -> set:
@@ -113,69 +159,3 @@ def compute_jaccard_similarity(set_a: set, set_b: set) -> float:
     intersection = len(set_a.intersection(set_b))
     union = len(set_a.union(set_b))
     return float(intersection) / float(union) if union > 0 else 0.0
-
-
-# --- Database Fingerprint Management ---
-
-def compute_and_save_fingerprints(
-    db: Session,
-    version: AssetVersion,
-    file_bytes: bytes,
-    mime_type: str
-) -> List[FileFingerprint]:
-    """Compute and persist appropriate perceptual fingerprints for an asset version."""
-    fingerprints = []
-
-    if "image" in mime_type:
-        try:
-            image = Image.open(io.BytesIO(file_bytes))
-            phash_val = compute_phash(image)
-            dhash_val = compute_dhash(image)
-            ahash_val = compute_ahash(image)
-
-            fp_phash = FileFingerprint(
-                asset_version_id=version.id,
-                fingerprint_type="phash",
-                fingerprint_value=phash_val,
-                algorithm_version="1.0.0"
-            )
-            fp_dhash = FileFingerprint(
-                asset_version_id=version.id,
-                fingerprint_type="dhash",
-                fingerprint_value=dhash_val,
-                algorithm_version="1.0.0"
-            )
-            fp_ahash = FileFingerprint(
-                asset_version_id=version.id,
-                fingerprint_type="ahash",
-                fingerprint_value=ahash_val,
-                algorithm_version="1.0.0"
-            )
-            db.add_all([fp_phash, fp_dhash, fp_ahash])
-            fingerprints.extend([fp_phash, fp_dhash, fp_ahash])
-        except Exception:
-            pass
-
-    elif "document" in mime_type or "pdf" in mime_type or "text" in mime_type:
-        try:
-            text = extract_text_from_bytes(file_bytes, mime_type)
-            if text:
-                tokens = normalize_text(text)
-                ngrams = generate_ngrams(tokens, n=5)
-                # Store sample of top shingles (first 100) as fingerprint
-                shingles_sample = list(ngrams)[:100]
-                import json
-                fp_doc = FileFingerprint(
-                    asset_version_id=version.id,
-                    fingerprint_type="text_ngram",
-                    fingerprint_value=json.dumps({"token_count": len(tokens), "shingles": shingles_sample}),
-                    algorithm_version="1.0.0"
-                )
-                db.add(fp_doc)
-                fingerprints.append(fp_doc)
-        except Exception:
-            pass
-
-    db.flush()
-    return fingerprints
-

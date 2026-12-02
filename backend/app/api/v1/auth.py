@@ -3,7 +3,6 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.security import create_access_token, verify_password, hash_password
 from app.models.user import User
-from app.models.audit import AuditLog
 from app.schemas.user import UserRegister, UserLogin, UserResponse, Token, PasswordChange
 from app.services.auth_service import register_user, authenticate_user, get_current_user
 
@@ -65,15 +64,6 @@ def change_password(
             detail="Current password is incorrect."
         )
     current_user.password_hash = hash_password(data.new_password)
-    
-    audit = AuditLog(
-        user_id=current_user.id,
-        event_type="password_changed",
-        entity_type="user",
-        entity_id=current_user.id,
-        event_metadata="{}"
-    )
-    db.add(audit)
     db.commit()
     return {"message": "Password changed successfully."}
 

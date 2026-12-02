@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Shield, Lock, Mail, User as UserIcon, ArrowRight, AlertCircle, Loader2 } from 'lucide-react';
+import { Shield, Lock, Mail, User as UserIcon, ArrowRight, AlertCircle, Loader2, Eye, EyeOff } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../hooks/useAuth';
 
@@ -9,6 +9,7 @@ export const RegisterPage: React.FC = () => {
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,7 +39,7 @@ export const RegisterPage: React.FC = () => {
         display_name: displayName,
       });
       login(res.access_token, res.user);
-      navigate('/dashboard');
+      navigate('/');
     } catch (err: any) {
       setError(err.message || 'Registration failed.');
     } finally {
@@ -47,8 +48,8 @@ export const RegisterPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#0B132B] flex items-center justify-center p-4 font-sans">
-      <div className="w-full max-w-md bg-[#0E1730] border border-[#1E2B4D] rounded-2xl p-8 space-y-6 shadow-2xl">
+    <div className="min-h-screen bg-[#080F24] flex items-center justify-center p-4 font-sans">
+      <div className="w-full max-w-md verity-card p-8 space-y-6 shadow-2xl">
         <div className="text-center space-y-2">
           <Link to="/" className="inline-flex items-center space-x-2 text-white">
             <div className="h-10 w-10 rounded-xl bg-gradient-to-tr from-[#00E5FF]/20 to-[#8B5CF6]/30 border border-[#00E5FF]/40 flex items-center justify-center">
@@ -57,11 +58,11 @@ export const RegisterPage: React.FC = () => {
             <span className="text-xl font-bold tracking-wider">VERITY</span>
           </Link>
           <h2 className="text-xl font-bold text-white pt-2">Create your account</h2>
-          <p className="text-xs text-slate-400">Join the cryptographic digital content trust network</p>
+          <p className="text-xs text-slate-400">Start registering and verifying digital content</p>
         </div>
 
         {error && (
-          <div className="p-3.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start space-x-2.5">
+          <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start space-x-2.5">
             <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5 text-rose-400" />
             <span>{error}</span>
           </div>
@@ -78,7 +79,7 @@ export const RegisterPage: React.FC = () => {
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="Dr. Jordan Hayes"
-                className="w-full bg-[#152140] border border-[#2A365D] rounded-lg pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                className="verity-input pl-10"
               />
             </div>
           </div>
@@ -93,7 +94,7 @@ export const RegisterPage: React.FC = () => {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="jordan@research.edu"
-                className="w-full bg-[#152140] border border-[#2A365D] rounded-lg pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                className="verity-input pl-10"
               />
             </div>
           </div>
@@ -103,13 +104,21 @@ export const RegisterPage: React.FC = () => {
             <div className="relative">
               <Lock className="absolute left-3.5 top-3 h-4 w-4 text-slate-500" />
               <input
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••••••"
-                className="w-full bg-[#152140] border border-[#2A365D] rounded-lg pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                placeholder="Minimum 8 characters"
+                className="verity-input pl-10 pr-10"
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                className="absolute right-3 top-2.5 text-slate-400 hover:text-white"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
             </div>
           </div>
 
@@ -118,21 +127,17 @@ export const RegisterPage: React.FC = () => {
             <div className="relative">
               <Lock className="absolute left-3.5 top-3 h-4 w-4 text-slate-500" />
               <input
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 required
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="••••••••••••"
-                className="w-full bg-[#152140] border border-[#2A365D] rounded-lg pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#00E5FF] transition-colors"
+                placeholder="Re-enter password"
+                className="verity-input pl-10"
               />
             </div>
           </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full mt-2 py-2.5 rounded-lg bg-[#00E5FF] hover:bg-[#00c8df] disabled:opacity-50 text-[#0B132B] font-bold text-xs transition-all flex items-center justify-center space-x-2 shadow-md"
-          >
+          <button type="submit" disabled={loading} className="verity-btn-primary w-full py-2.5 mt-2">
             {loading ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
@@ -154,4 +159,3 @@ export const RegisterPage: React.FC = () => {
     </div>
   );
 };
-

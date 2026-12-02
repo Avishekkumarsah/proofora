@@ -70,13 +70,12 @@ def test_api():
     files = {"file": ("api_test.png", test_bytes, "image/png")}
     r = client.post("/api/v1/media/analyze", files=files, headers=headers)
     assert r.status_code in (200, 201), f"/media/analyze failed: {r.status_code}"
-    print(f"[PASS] /api/v1/media/analyze -> Verdict: {r.json()['verdict']}")
+    print(f"[PASS] /api/v1/media/analyze -> Verdict: {r.json()['result']['verdict']}")
 
     # 8. Blockchain Verify Commitment
-    bc_payload = {"commitment": "0x" + "1" * 64}
-    r = client.post("/api/v1/blockchain/verify-commitment", json=bc_payload)
+    r = client.post("/api/v1/blockchain/verify", params={"commitment_or_tx": "0x" + "1" * 64})
     assert r.status_code == 200
-    print(f"[PASS] /api/v1/blockchain/verify-commitment -> Result: verified={r.json()['verified']}")
+    print(f"[PASS] /api/v1/blockchain/verify -> Result: verified={r.json()['verified']}")
 
     print("\nALL HTTP REST API ROUTE TESTS PASSED SUCCESSFULLY.")
 
