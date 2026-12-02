@@ -1,0 +1,72 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/.cache/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Database & Storage
+*.sqlite3
+*.db
+storage/uploads/*
+!storage/uploads/.gitkeep
+storage/watermarked/*
+!storage/watermarked/.gitkeep
+storage/reports/*
+!storage/reports/.gitkeep
+backend/storage/
+
+# Environment & Keys
+.env
+.env.local
+keys/*.key
+**/*.key
+!keys/*.example
+
+# Logs & Build Info
+*.log
+*.tsbuildinfo
+test.txt
+test_exif.jpg
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
