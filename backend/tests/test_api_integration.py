@@ -199,4 +199,4 @@ def test_sightengine_integration_and_fallback():
     # Graceful fallback when Sightengine returns None (unconfigured or offline)
     with patch("app.forensics.image_analyzer.sightengine_client.analyze_image", return_value=None):
         fb = image_analyzer.analyze(png_bytes, "fallback.png", use_ml=False)
-        assert fb.verdict in ("AI-Generated", "Human", "Human (Manipulated)")
+        assert fb.verdict in ("AI-Generated", "Human", "Human (Manipulated)", "Inconclusive")

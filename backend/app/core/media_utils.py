@@ -1,12 +1,66 @@
+import io
 import os
+import zipfile
 from typing import Tuple
 from fastapi import HTTPException, status
 from app.core.config import settings
 
+_EXECUTABLE_SIGNATURES = (
+    (b"MZ", "Windows PE executable"),
+    (b"\x7fELF", "Linux ELF executable"),
+    (b"\xca\xfe\xba\xbe", "Mach-O universal binary"),
+    (b"\xcf\xfa\xed\xfe", "Mach-O binary"),
+    (b"#!/", "Shell script"),
+)
+
+
+def scan_file_safety(file_bytes: bytes, filename: str) -> None:
+    """
+    Scan uploaded payload for malware/executable signatures, active PDF scripts,
+    and ZIP-bomb expansion anomalies inside OOXML containers.
+    """
+    header = file_bytes[:64]
+    for sig, label in _EXECUTABLE_SIGNATURES:
+        if header.startswith(sig):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Security check rejected file '{filename}': {label} payload detected.",
+            )
+
+    # Reject active JavaScript / Launch actions embedded inside PDF documents
+    if header.startswith(b"%PDF-"):
+        sample = file_bytes[:262144]
+        if b"/JavaScript" in sample or b"/JS " in sample or b"/Launch" in sample:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Security check rejected PDF '{filename}': embedded active script or launch action detected.",
+            )
+
+    # Guard DOCX/ZIP containers against zip-bomb uncompressed expansion ratios
+    if header.startswith(b"PK\x03\x04"):
+        try:
+            with zipfile.ZipFile(io.BytesIO(file_bytes)) as zf:
+                total_uncompressed = sum(info.file_size for info in zf.infolist())
+                if total_uncompressed > settings.MAX_UPLOAD_SIZE_BYTES * 2 or (
+                    len(file_bytes) > 0 and total_uncompressed / max(len(file_bytes), 1) > 100
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Security check rejected archive '{filename}': abnormal compression ratio.",
+                    )
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Malformed compressed document container '{filename}'.",
+            )
+
 
 def validate_file_content(file_bytes: bytes, filename: str) -> Tuple[str, str]:
     """
-    Validate uploaded file using size checks, magic byte signatures, and safe naming.
+    Validate uploaded file using size checks, safety/malware heuristics,
+    magic byte signatures, and safe naming.
     Returns (validated_mime_type, file_category).
     """
     if len(file_bytes) == 0:
@@ -19,6 +73,8 @@ def validate_file_content(file_bytes: bytes, filename: str) -> Tuple[str, str]:
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail=f"File exceeds maximum permitted size of {settings.MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)}MB.",
         )
+
+    scan_file_safety(file_bytes, filename)
 
     header = file_bytes[:32]
     ext = os.path.splitext(filename)[1].lower()

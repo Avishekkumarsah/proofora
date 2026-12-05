@@ -49,3 +49,61 @@ def test_user_registration_and_authentication(db):
 
     # Authenticate failure
     assert authenticate_user(db, unique_email, "IncorrectPassword") is None
+
+
+def test_http_workspace_routes_require_authentication():
+    from fastapi import HTTPException
+    from fastapi.routing import APIRoute
+    from fastapi.security import HTTPAuthorizationCredentials
+    from app.main import app
+    from app.services.auth_service import get_current_user
+
+    db = SessionLocal()
+    try:
+        # Missing token must return 401 Unauthorized
+        with pytest.raises(HTTPException) as exc_missing:
+            get_current_user(credentials=None, db=db)
+        assert exc_missing.value.status_code == 401
+
+        # Invalid/tampered JWT must return 401 Unauthorized
+        with pytest.raises(HTTPException) as exc_bad:
+            get_current_user(
+                credentials=HTTPAuthorizationCredentials(scheme="Bearer", credentials="invalid.token.value"),
+                db=db,
+            )
+        assert exc_bad.value.status_code == 401
+    finally:
+        db.close()
+
+    def _collect_dep_calls(dependant):
+        calls = {d.call for d in dependant.dependencies}
+        for sub in dependant.dependencies:
+            calls |= _collect_dep_calls(sub)
+        return calls
+
+    resolved_routes = []
+    for r in app.routes:
+        if hasattr(r, "effective_route_contexts"):
+            for ctx in r.effective_route_contexts():
+                resolved_routes.append((ctx, ctx.path))
+        elif isinstance(r, APIRoute):
+            resolved_routes.append((r, r.path))
+
+    route_deps = {
+        (list(route.methods)[0] if route.methods else "GET", full_path): _collect_dep_calls(route.dependant)
+        for route, full_path in resolved_routes
+        if hasattr(route, "dependant")
+    }
+
+    for protected_prefix in ("/api/v1/media/", "/api/v1/matches/", "/api/v1/assets", "/api/v1/blockchain/anchor"):
+        matching = [path for (_, path), _ in route_deps.items() if path.startswith(protected_prefix)]
+        assert matching, f"Expected routes under {protected_prefix}"
+        for (_, path), deps in route_deps.items():
+            if path.startswith(protected_prefix):
+                assert get_current_user in deps, f"Route {path} must require get_current_user"
+
+    # Public routes must stay accessible without authentication
+    for public_path in ("/health", "/api/v1/verify/file", "/api/v1/verify/{asset_uuid}", "/api/v1/blockchain/verify"):
+        matched_deps = [deps for (_, p), deps in route_deps.items() if p == public_path]
+        assert matched_deps, f"Missing public route {public_path}"
+        assert all(get_current_user not in deps for deps in matched_deps)

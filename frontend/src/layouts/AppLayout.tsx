@@ -3,9 +3,13 @@ import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   Shield,
+  ShieldCheck,
   Cpu,
   Split,
   FileText,
+  FileCheck2,
+  FolderLock,
+  Link2,
   Settings,
   LogOut,
   LogIn,
@@ -36,10 +40,14 @@ export const AppLayout: React.FC = () => {
   });
 
   const navItems = [
-    { label: 'AI Detector', path: '/', icon: Cpu },
-    { label: 'Compare Media', path: '/compare', icon: Split },
+    { label: 'AI Detector', path: '/media-analysis', icon: Cpu },
+    { label: 'Compare & Reuse', path: '/compare', icon: Split },
+    { label: 'Register Work', path: '/register-asset', icon: FileCheck2 },
+    { label: 'My Assets', path: '/assets', icon: FolderLock },
+    { label: 'Blockchain Proofs', path: '/blockchain', icon: Link2 },
+    { label: 'Public Verify', path: '/verify', icon: ShieldCheck },
     { label: 'History & Reports', path: '/reports', icon: FileText },
-    ...(isAuthenticated ? [{ label: 'Settings', path: '/settings', icon: Settings }] : []),
+    { label: 'Settings', path: '/settings', icon: Settings },
   ];
 
   const handleLogout = () => {
@@ -63,7 +71,7 @@ export const AppLayout: React.FC = () => {
         }`}
       >
         <div className="h-16 px-5 flex items-center justify-between border-b border-[#1E2B4D]">
-          <Link to="/" className="flex items-center space-x-3">
+          <Link to="/media-analysis" className="flex items-center space-x-3">
             <div className="h-9 w-9 rounded-xl bg-gradient-to-tr from-[#00E5FF]/20 to-[#8B5CF6]/30 border border-[#00E5FF]/40 flex items-center justify-center">
               <Shield className="h-5 w-5 text-[#00E5FF]" />
             </div>
@@ -87,8 +95,8 @@ export const AppLayout: React.FC = () => {
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive =
-              item.path === '/'
-                ? location.pathname === '/' || location.pathname.startsWith('/media-analysis')
+              item.path === '/media-analysis'
+                ? location.pathname.startsWith('/media-analysis')
                 : location.pathname.startsWith(item.path);
             return (
               <Link
@@ -169,7 +177,7 @@ export const AppLayout: React.FC = () => {
                 Create Account
               </Link>
             )}
-            <Link to="/" className="verity-btn-primary py-1.5">
+            <Link to="/media-analysis" className="verity-btn-primary py-1.5">
               <Cpu className="h-3.5 w-3.5" />
               <span>New AI Scan</span>
             </Link>

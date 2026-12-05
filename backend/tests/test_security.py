@@ -31,3 +31,13 @@ def test_file_validation_magic_bytes_and_empty_rejection():
     with pytest.raises(HTTPException) as unsupported_exc:
         validate_file_content(b"\x00\x01\x02\x03", "evil.exe")
     assert unsupported_exc.value.status_code == 415
+
+    # Malware / active payload rejection (PE executable & PDF JavaScript)
+    with pytest.raises(HTTPException) as pe_exc:
+        validate_file_content(b"MZ" + b"\x00" * 64, "masked.png")
+    assert pe_exc.value.status_code == 400
+    assert "Security check" in pe_exc.value.detail
+
+    with pytest.raises(HTTPException) as pdf_js_exc:
+        validate_file_content(b"%PDF-1.4\n1 0 obj\n<< /JavaScript (app.alert(1)) >>\nendobj", "script.pdf")
+    assert pdf_js_exc.value.status_code == 400

@@ -46,6 +46,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     refreshUser();
   }, [token]);
 
+  useEffect(() => {
+    const onExpired = () => logout();
+    window.addEventListener('verity:auth-expired', onExpired);
+    return () => window.removeEventListener('verity:auth-expired', onExpired);
+  }, []);
+
   const login = (newToken: string, newUser: User) => {
     setToken(newToken);
     setUser(newUser);

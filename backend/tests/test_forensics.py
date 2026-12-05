@@ -24,6 +24,7 @@ def test_image_forensics_analysis():
         "AI-Generated",
         "Human",
         "Human (Manipulated)",
+        "Inconclusive",
     ]
     assert 0.0 <= result.confidence_score <= 1.0
     assert result.is_calibrated is True
@@ -31,4 +32,14 @@ def test_image_forensics_analysis():
     assert len(result.limitations) > 0
     assert result.exact_sha256 is not None
     assert len(result.perceptual_hash) > 0
+
+
+def test_inconclusive_calibration_on_short_borderline_text():
+    from app.ml.text_detector import text_analyzer
+
+    # Short neutral snippet should return "Inconclusive" or "Human", never overconfident AI
+    short_sample = "The committee reviewed the quarterly figures and scheduled another meeting next Tuesday morning."
+    res = text_analyzer.analyze(short_sample, use_ml=False)
+    assert res.verdict in ("Inconclusive", "Human")
+    assert len(res.limitations) >= 2
 

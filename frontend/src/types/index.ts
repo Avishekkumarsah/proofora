@@ -115,3 +115,116 @@ export interface TextForensicResult {
   analysis_timestamp: string;
   disclaimer: string;
 }
+
+export interface AssetVersion {
+  id: string;
+  version_number: number;
+  sha256: string;
+  parent_version_id?: string | null;
+  change_summary?: string | null;
+  created_at: string;
+}
+
+export interface AuthorshipClaim {
+  id: string;
+  claim_type: string;
+  claim_statement: string;
+  signature: string;
+  public_key: string;
+  claim_timestamp: string;
+  status: string;
+}
+
+export interface Asset {
+  id: string;
+  asset_uuid: string;
+  owner_id: string;
+  filename: string;
+  mime_type: string;
+  file_size: number;
+  original_sha256: string;
+  registration_status: string;
+  created_at: string;
+  versions: AssetVersion[];
+  claims: AuthorshipClaim[];
+}
+
+export interface RegistrationReceipt {
+  asset_id: string;
+  asset_uuid: string;
+  version_number: number;
+  filename: string;
+  sha256: string;
+  registration_date: string;
+  registering_account: string;
+  claim_type: string;
+  claim_statement: string;
+  signature_verification_status: boolean;
+  ed25519_signature: string;
+  public_key: string;
+  blockchain_status: string;
+  transaction_reference?: string | null;
+  verification_url: string;
+  legal_disclaimer: string;
+}
+
+export interface BlockchainRecord {
+  id: string;
+  asset_version_id: string;
+  network: string;
+  contract_address: string;
+  transaction_hash: string;
+  commitment: string;
+  block_number?: number | null;
+  confirmation_status: string;
+  created_at: string;
+}
+
+export interface BlockchainBatchAnchorResponse {
+  merkle_root: string;
+  batch_id: string;
+  anchored_count: number;
+  network: string;
+  contract_address: string;
+  transaction_hash: string;
+  block_number: number;
+  records: BlockchainRecord[];
+}
+
+export interface IndependentBlockchainVerifyResult {
+  verified: boolean;
+  network: string;
+  contract_address: string;
+  transaction_hash: string;
+  commitment_on_chain: string;
+  expected_commitment: string;
+  block_number?: number | null;
+  timestamp: string;
+  merkle_root?: string | null;
+  merkle_proof_valid?: boolean | null;
+  message: string;
+  disclaimer: string;
+}
+
+export interface MatchItemResult {
+  matching_asset_id: string;
+  matching_asset_uuid: string;
+  matching_filename: string;
+  matching_version_number: number;
+  match_type: string;
+  similarity_score: number;
+  matching_technique: string;
+  matched_regions?: string[] | null;
+  evidence: Record<string, any>;
+  registered_at: string;
+  registering_account: string;
+  known_limitations: string[];
+}
+
+export interface ReuseCheckResult {
+  query_sha256: string;
+  is_exact_match: boolean;
+  total_candidates_found: number;
+  matches: MatchItemResult[];
+  disclaimer: string;
+}

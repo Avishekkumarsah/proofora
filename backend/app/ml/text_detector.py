@@ -148,9 +148,8 @@ class PretrainedTextAIDetector:
             self._model_id = None
             return False
 
-    def _score_single(self, pipe, text: str) -> Optional[float]:
+    def _parse_output_item(self, res) -> Optional[float]:
         try:
-            res = pipe(text[:2000], top_k=2)
             ai_prob = 0.0
             human_prob = 0.0
             for item in res:
@@ -167,6 +166,32 @@ class PretrainedTextAIDetector:
             return float(ai_prob)
         except Exception:
             return None
+
+    def _score_single(self, pipe, text: str) -> Optional[float]:
+        try:
+            res = pipe(text[:2000], top_k=2)
+            return self._parse_output_item(res)
+        except Exception:
+            return None
+
+    def predict_batch_ensemble(self, texts: List[str]) -> Tuple[List[List[float]], Optional[str]]:
+        """Score all text segments in one batched pass per RoBERTa model."""
+        if not texts or not self._ensure_loaded() or not self._pipelines:
+            return [[] for _ in texts], None
+        trimmed = [t[:2000] for t in texts]
+        per_chunk: List[List[float]] = [[] for _ in texts]
+        for _, pipe in self._pipelines:
+            try:
+                batch_out = pipe(trimmed, batch_size=len(trimmed), top_k=2)
+                if len(trimmed) == 1 and isinstance(batch_out, list) and batch_out and isinstance(batch_out[0], dict):
+                    batch_out = [batch_out]
+                for i, out in enumerate(batch_out):
+                    p = self._parse_output_item(out)
+                    if p is not None:
+                        per_chunk[i].append(p)
+            except Exception:
+                continue
+        return per_chunk, self._model_id
 
     def predict_chunk_ensemble(self, text: str) -> Tuple[List[float], Optional[str]]:
         if not text.strip() or not self._ensure_loaded() or not self._pipelines:
@@ -328,7 +353,7 @@ class TextForensicAnalyzer:
         combined_hits = hits + [w for w in modern_hits if w not in hits][:4]
         return min(max(score, 0.05), 0.96), round(burstiness, 3), round(ttr, 3), combined_hits
 
-    def analyze(self, text: str) -> TextForensicResult:
+    def analyze(self, text: str, use_ml: bool = True) -> TextForensicResult:
         clean_text = text.strip()
         sha256 = hashlib.sha256(clean_text.encode("utf-8", errors="ignore")).hexdigest()
         tokens = re.findall(r"\b[a-zA-Z0-9']+\b", clean_text.lower())
@@ -347,17 +372,23 @@ class TextForensicAnalyzer:
                 current = f"{current} {sent}".strip()
         if current:
             chunks.append(current.strip())
-        chunks = chunks[:12]
+        chunks = chunks[:8]
 
         ml_scores: List[float] = []
         per_model_scores: List[List[float]] = []
         ml_model_id: Optional[str] = None
         segments: List[TextSegmentScore] = []
 
+        batch_chunk_models, used_id = (
+            pretrained_text_detector.predict_batch_ensemble(chunks)
+            if use_ml
+            else ([[] for _ in chunks], None)
+        )
+        if used_id:
+            ml_model_id = used_id
+
         for idx, ch in enumerate(chunks):
-            chunk_models, used_id = pretrained_text_detector.predict_chunk_ensemble(ch)
-            if used_id:
-                ml_model_id = used_id
+            chunk_models = batch_chunk_models[idx] if idx < len(batch_chunk_models) else []
             if chunk_models:
                 for m_idx, m_val in enumerate(chunk_models):
                     while len(per_model_scores) <= m_idx:
@@ -407,7 +438,8 @@ class TextForensicAnalyzer:
         else:
             combined_ai = round(stat_score, 3)
 
-        ppl_metrics = causal_perplexity_scorer.score_text(clean_text)
+        need_ppl = use_ml and (not ml_scores or (0.22 < combined_ai < 0.78))
+        ppl_metrics = causal_perplexity_scorer.score_text(clean_text) if need_ppl else None
         if ppl_metrics is not None:
             ppl_val, top10_ratio, top50_ratio = ppl_metrics
             if ppl_val <= 48.0:
@@ -418,9 +450,15 @@ class TextForensicAnalyzer:
                 combined_ai = max(0.02, combined_ai - 0.14)
             combined_ai = round(combined_ai, 3)
 
-        if combined_ai >= 0.52:
+        if len(tokens) < 25 and 0.35 <= combined_ai < 0.65 and len(hits) < 2:
+            verdict = "Inconclusive"
+            confidence = round(max(combined_ai, 1.0 - combined_ai), 3)
+        elif combined_ai >= 0.58:
             verdict = "AI-Generated"
             confidence = combined_ai
+        elif combined_ai >= 0.42:
+            verdict = "Inconclusive"
+            confidence = round(max(combined_ai, 1.0 - combined_ai), 3)
         else:
             verdict = "Human"
             confidence = round(1.0 - combined_ai, 3)

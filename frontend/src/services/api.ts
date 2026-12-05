@@ -4,6 +4,12 @@ import {
   ImageForensicResult,
   VideoForensicResult,
   TextForensicResult,
+  Asset,
+  RegistrationReceipt,
+  BlockchainRecord,
+  BlockchainBatchAnchorResponse,
+  IndependentBlockchainVerifyResult,
+  ReuseCheckResult,
 } from '../types';
 
 const API_BASE = '/api/v1';
@@ -26,6 +32,11 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   });
 
   if (!response.ok) {
+    if (response.status === 401 && token && !endpoint.startsWith('/auth/login')) {
+      localStorage.removeItem('verity_token');
+      localStorage.removeItem('verity_user');
+      window.dispatchEvent(new Event('verity:auth-expired'));
+    }
     let errorDetail = 'An unexpected error occurred.';
     try {
       const errJson = await response.json();
@@ -39,14 +50,18 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   return response.json();
 }
 
-async function fetchVerifiedPdfBlob(endpoint: string, fallbackFilename: string): Promise<{ url: string; filename: string }> {
+async function fetchVerifiedPdfBlob(
+  endpoint: string,
+  fallbackFilename: string,
+  options: RequestInit = {},
+): Promise<{ url: string; filename: string }> {
   const token = localStorage.getItem('verity_token');
-  const headers = new Headers();
+  const headers = new Headers(options.headers || {});
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const response = await fetch(`${API_BASE}${endpoint}`, { headers });
+  const response = await fetch(`${API_BASE}${endpoint}`, { ...options, headers });
   if (!response.ok) {
     let errorDetail = `Download failed (${response.status})`;
     try {
@@ -186,10 +201,79 @@ export const api = {
       `VERITY_Forensic_Report_${id.slice(0, 8)}.pdf`
     ),
 
-  // Side-by-Side Media Comparison
+  // Side-by-Side Media Comparison & Registry Reuse Search
   compareFiles: (formData: FormData) =>
     request<any>('/matches/compare', {
       method: 'POST',
       body: formData,
     }),
+
+  checkFileReuse: (formData: FormData, threshold = 0.45) =>
+    request<ReuseCheckResult>(`/matches/check-reuse?threshold=${threshold}`, {
+      method: 'POST',
+      body: formData,
+    }),
+
+  // Digital Authorship & Asset Registration
+  registerAsset: (formData: FormData) =>
+    request<{ asset: Asset; receipt: RegistrationReceipt }>('/assets/register', {
+      method: 'POST',
+      body: formData,
+    }),
+
+  listAssets: () => request<Asset[]>('/assets'),
+
+  getAsset: (id: string) => request<Asset>(`/assets/${encodeURIComponent(id)}`),
+
+  createAssetVersion: (id: string, formData: FormData) =>
+    request<{ version_id: string; version_number: number; sha256: string; receipt: RegistrationReceipt }>(
+      `/assets/${encodeURIComponent(id)}/versions`,
+      {
+        method: 'POST',
+        body: formData,
+      },
+    ),
+
+  // Blockchain Provenance & Merkle Batch Anchoring
+  anchorAssetToBlockchain: (assetId: string, versionId?: string) =>
+    request<BlockchainRecord>('/blockchain/anchor', {
+      method: 'POST',
+      body: JSON.stringify({ asset_id: assetId, version_id: versionId || null }),
+    }),
+
+  anchorMerkleBatch: (assetVersionIds?: string[]) =>
+    request<BlockchainBatchAnchorResponse>('/blockchain/anchor-batch', {
+      method: 'POST',
+      body: JSON.stringify({ asset_version_ids: assetVersionIds || null }),
+    }),
+
+  listBlockchainRecords: () => request<BlockchainRecord[]>('/blockchain/records'),
+
+  verifyBlockchainCommitment: (commitmentOrTx: string) =>
+    request<IndependentBlockchainVerifyResult>(
+      `/blockchain/verify?commitment_or_tx=${encodeURIComponent(commitmentOrTx)}`,
+      { method: 'POST' },
+    ),
+
+  // Public 360-Degree Verification
+  verifyUploadedFile: (formData: FormData) =>
+    request<any>('/verify/file', {
+      method: 'POST',
+      body: formData,
+    }),
+
+  verifyByAssetUuid: (assetUuid: string) =>
+    request<any>(`/verify/${encodeURIComponent(assetUuid)}`),
+
+  getVerifyFilePdfPreview: (formData: FormData, fallbackFilename = 'VERITY_Verification_Report.pdf') =>
+    fetchVerifiedPdfBlob('/verify/file/pdf', fallbackFilename, {
+      method: 'POST',
+      body: formData,
+    }),
+
+  getVerifyUuidPdfPreview: (assetUuid: string) =>
+    fetchVerifiedPdfBlob(
+      `/verify/${encodeURIComponent(assetUuid)}/pdf`,
+      `VERITY_Provenance_${assetUuid}.pdf`,
+    ),
 };

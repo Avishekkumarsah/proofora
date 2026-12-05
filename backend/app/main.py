@@ -12,13 +12,16 @@ from app.core.database import init_db
 from app.api.v1.auth import router as auth_router
 from app.api.v1.media import router as media_router
 from app.api.v1.matches import router as matches_router
+from app.api.v1.assets import router as assets_router
+from app.api.v1.blockchain import router as blockchain_router
+from app.api.v1.verify import router as verify_router
 
 # Initialize DB on load
 init_db()
 
 app = FastAPI(
-    title=f"{settings.APP_NAME} AI Content Detector API",
-    description="Hybrid Neural + Forensic AI Detection for Images, Videos, Documents, Text, and URLs",
+    title=f"{settings.APP_NAME} Digital Trust & Provenance API",
+    description="AI Content Detection, Ed25519 Digital Authorship, Copy Matching, and Blockchain Provenance",
     version="2.0.0"
 )
 
@@ -42,6 +45,8 @@ def health_check():
         "database_backend": "sqlite" if settings.DATABASE_URL.startswith("sqlite") else "postgresql",
         "ml_enabled": settings.ENABLE_ML_MODELS,
         "sightengine_configured": bool(settings.SIGHTENGINE_API_USER and settings.SIGHTENGINE_API_SECRET),
+        "blockchain_enabled": settings.BLOCKCHAIN_ENABLED,
+        "ed25519_ready": True,
         "ai_image_model": (
             "Sightengine (genai)"
             if (settings.SIGHTENGINE_API_USER and settings.SIGHTENGINE_API_SECRET)
@@ -55,3 +60,6 @@ api_prefix = "/api/v1"
 app.include_router(auth_router, prefix=api_prefix)
 app.include_router(media_router, prefix=api_prefix)
 app.include_router(matches_router, prefix=api_prefix)
+app.include_router(assets_router, prefix=api_prefix)
+app.include_router(blockchain_router, prefix=api_prefix)
+app.include_router(verify_router, prefix=api_prefix)

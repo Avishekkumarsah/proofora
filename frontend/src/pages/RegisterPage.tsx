@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Shield, Lock, Mail, User as UserIcon, ArrowRight, AlertCircle, Loader2, Eye, EyeOff } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../hooks/useAuth';
@@ -13,8 +13,12 @@ export const RegisterPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const { login } = useAuth();
+  const { login, isAuthenticated } = useAuth();
   const navigate = useNavigate();
+
+  if (isAuthenticated) {
+    return <Navigate to="/media-analysis" replace />;
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -39,7 +43,7 @@ export const RegisterPage: React.FC = () => {
         display_name: displayName,
       });
       login(res.access_token, res.user);
-      navigate('/');
+      navigate('/media-analysis', { replace: true });
     } catch (err: any) {
       setError(err.message || 'Registration failed.');
     } finally {

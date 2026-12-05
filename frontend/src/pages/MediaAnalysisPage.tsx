@@ -110,7 +110,7 @@ export const MediaAnalysisPage: React.FC = () => {
     setPreviewBroken(false);
     setAnalysisResult(null);
     setError(null);
-    if (id) navigate('/');
+    if (id) navigate('/media-analysis');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -360,10 +360,18 @@ export const MediaAnalysisPage: React.FC = () => {
 
           const vLow = verdict.toLowerCase();
           const isAi = vLow.includes('ai-generated');
+          const isInconclusive = vLow.includes('inconclusive');
           const isManipulated =
             vLow.includes('manipulated') || vLow.includes('possible') || vLow.includes('mixed');
-          const displayVerdict = isAi ? 'AI-Generated' : isManipulated ? verdict : 'Human';
-          const winningScore = isAi ? aiPct : isManipulated ? conf * 100 : humanPct;
+          const isUncertain = isManipulated || isInconclusive;
+          const displayVerdict = isAi
+            ? 'AI-Generated'
+            : isInconclusive
+            ? 'Inconclusive'
+            : isManipulated
+            ? verdict
+            : 'Human';
+          const winningScore = isAi ? aiPct : isUncertain ? conf * 100 : humanPct;
           const confidenceTier = winningScore >= 80 ? 'High' : winningScore >= 62 ? 'Medium' : 'Low';
 
           const noun =
@@ -374,31 +382,33 @@ export const MediaAnalysisPage: React.FC = () => {
               : 'image';
           const overlayText = isAi
             ? `This ${noun} is likely created by AI`
+            : isInconclusive
+            ? `Signals for this ${noun} are inconclusive — human review advised`
             : isManipulated
             ? `This ${noun} shows mixed or edited signals`
             : `This ${noun} is likely real (Human)`;
 
           const overlayBarCls = isAi
             ? 'bg-gradient-to-r from-[#45171F]/90 via-[#5E2028]/85 to-[#7A232D]/90 border-rose-500/40'
-            : isManipulated
+            : isUncertain
             ? 'bg-gradient-to-r from-[#3F2E14]/90 via-[#59401B]/85 to-[#6E4E1F]/90 border-amber-500/40'
             : 'bg-gradient-to-r from-[#263C1E]/90 via-[#1E472D]/85 to-[#165132]/90 border-emerald-500/40';
 
           const solidBadgeCls = isAi
             ? 'bg-rose-500 text-white'
-            : isManipulated
+            : isUncertain
             ? 'bg-amber-500 text-slate-950'
             : 'bg-emerald-500 text-slate-950';
 
           const textAccentCls = isAi
             ? 'text-rose-400'
-            : isManipulated
+            : isUncertain
             ? 'text-amber-400'
             : 'text-emerald-400';
 
           const barColor = isAi
             ? 'bg-gradient-to-r from-amber-400 to-rose-500'
-            : isManipulated
+            : isUncertain
             ? 'bg-amber-400'
             : 'bg-emerald-400';
 
@@ -895,6 +905,15 @@ export const MediaAnalysisPage: React.FC = () => {
 
       <PdfPreviewModal
         preview={pdfPreview}
+        reportData={
+          analysisResult
+            ? {
+                filename: analysisResult.filename || 'Analyzed Content',
+                category: analysisResult.category,
+                result: analysisResult.result,
+              }
+            : null
+        }
         onClose={handleClosePdfPreview}
         onDownload={handleTriggerPdfDownload}
       />

@@ -159,3 +159,131 @@ def compute_jaccard_similarity(set_a: set, set_b: set) -> float:
     intersection = len(set_a.intersection(set_b))
     union = len(set_a.union(set_b))
     return float(intersection) / float(union) if union > 0 else 0.0
+
+
+def compute_text_semantic_similarity(text_a: str, text_b: str) -> float:
+    """
+    Compute hybrid semantic + lexical cosine similarity between two documents.
+    Uses MiniLM sentence embeddings if available, falling back to TF-IDF word
+    (1-2 gram) + subword character n-gram cosine similarity via scikit-learn.
+    """
+    clean_a = (text_a or "").strip()
+    clean_b = (text_b or "").strip()
+    if not clean_a or not clean_b:
+        return 0.0
+
+    # Optional dense transformer embedding if installed
+    try:
+        from sentence_transformers import SentenceTransformer  # type: ignore
+        import numpy as _np
+
+        model = SentenceTransformer("all-MiniLM-L6-v2")
+        vecs = model.encode([clean_a[:6000], clean_b[:6000]], normalize_embeddings=True)
+        sim = float(_np.dot(vecs[0], vecs[1]))
+        return round(max(0.0, min(1.0, sim)), 4)
+    except Exception:
+        pass
+
+    # Offline TF-IDF stemmed-word + character-wb hybrid cosine similarity
+    try:
+        from sklearn.feature_extraction.text import TfidfVectorizer
+        from sklearn.metrics.pairwise import cosine_similarity
+
+        def _stem_text(raw: str) -> str:
+            toks = normalize_text(raw)
+            stemmed = []
+            for t in toks:
+                for suf in ("ations", "ation", "ments", "ment", "ying", "ing", "ied", "ies", "es", "ed", "ly", "s"):
+                    if len(t) > len(suf) + 3 and t.endswith(suf):
+                        t = t[: -len(suf)]
+                        break
+                stemmed.append(t)
+            return " ".join(stemmed)
+
+        stem_a = _stem_text(clean_a)
+        stem_b = _stem_text(clean_b)
+
+        word_vec = TfidfVectorizer(ngram_range=(1, 1), stop_words="english")
+        w_mat = word_vec.fit_transform([stem_a, stem_b])
+        word_sim = float(cosine_similarity(w_mat[0:1], w_mat[1:2])[0][0])
+
+        char_vec = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5))
+        c_mat = char_vec.fit_transform([clean_a.lower(), clean_b.lower()])
+        char_sim = float(cosine_similarity(c_mat[0:1], c_mat[1:2])[0][0])
+
+        return round(max(0.0, min(1.0, max(word_sim, 0.55 * word_sim + 0.45 * char_sim))), 4)
+    except Exception:
+        toks_a = set(normalize_text(clean_a))
+        toks_b = set(normalize_text(clean_b))
+        return round(compute_jaccard_similarity(toks_a, toks_b), 4)
+
+
+def compute_and_save_fingerprints(
+    db,
+    version,
+    file_bytes: bytes,
+    mime_type: str,
+) -> list:
+    """Compute and persist SHA-independent perceptual/textual fingerprints for an asset version."""
+    import json
+    from app.models.matching import FileFingerprint
+
+    fingerprints: list = []
+
+    if "image" in mime_type:
+        try:
+            image = Image.open(io.BytesIO(file_bytes))
+            for fp_type, val in (
+                ("phash", compute_phash(image)),
+                ("dhash", compute_dhash(image)),
+                ("ahash", compute_ahash(image)),
+            ):
+                fp = FileFingerprint(
+                    asset_version_id=version.id,
+                    fingerprint_type=fp_type,
+                    fingerprint_value=val,
+                    algorithm_version="2.0.0",
+                )
+                db.add(fp)
+                fingerprints.append(fp)
+        except Exception:
+            pass
+
+    elif "video" in mime_type:
+        try:
+            kfs = compute_video_keyframe_phashes(file_bytes, max_frames=6)
+            if kfs:
+                fp_vid = FileFingerprint(
+                    asset_version_id=version.id,
+                    fingerprint_type="video_keyframes",
+                    fingerprint_value=json.dumps({"phashes": kfs}),
+                    algorithm_version="2.0.0",
+                )
+                db.add(fp_vid)
+                fingerprints.append(fp_vid)
+        except Exception:
+            pass
+
+    elif any(k in mime_type for k in ("document", "pdf", "text", "wordprocessingml")):
+        try:
+            text = extract_text_from_bytes(file_bytes, mime_type)
+            if text:
+                tokens = normalize_text(text)
+                ngrams = generate_ngrams(tokens, n=5)
+                fp_doc = FileFingerprint(
+                    asset_version_id=version.id,
+                    fingerprint_type="text_ngram",
+                    fingerprint_value=json.dumps({
+                        "token_count": len(tokens),
+                        "shingles": list(ngrams)[:200],
+                        "excerpt": text[:12000],
+                    }),
+                    algorithm_version="2.0.0",
+                )
+                db.add(fp_doc)
+                fingerprints.append(fp_doc)
+        except Exception:
+            pass
+
+    db.flush()
+    return fingerprints

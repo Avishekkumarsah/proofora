@@ -10,7 +10,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.models.user import User
 from app.models.analysis import AnalysisJob
-from app.services.auth_service import get_optional_current_user
+from app.services.auth_service import get_current_user
 from app.core.media_utils import validate_file_content
 from app.services.url_fetcher import _safe_fetch_url
 from app.fingerprinting.engine import extract_text_from_bytes
@@ -42,7 +42,7 @@ def _extract_html_readable_text(raw_html: str) -> str:
 @router.post("/analyze")
 async def analyze_media_file(
     file: UploadFile = File(...),
-    current_user: Optional[User] = Depends(get_optional_current_user),
+    current_user: Optional[User] = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -115,7 +115,7 @@ async def analyze_media_file(
 @router.post("/analyze-text")
 def analyze_raw_text(
     req: TextAnalyzeRequest,
-    current_user: Optional[User] = Depends(get_optional_current_user),
+    current_user: Optional[User] = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """Detect whether pasted text is AI-generated or human-written."""
@@ -148,7 +148,7 @@ def analyze_raw_text(
 @router.post("/analyze-url")
 def analyze_public_url(
     req: UrlAnalyzeRequest,
-    current_user: Optional[User] = Depends(get_optional_current_user),
+    current_user: Optional[User] = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """
@@ -231,7 +231,7 @@ def analyze_public_url(
 @router.get("/analysis/{id}")
 def get_analysis_result(
     id: str,
-    current_user: Optional[User] = Depends(get_optional_current_user),
+    current_user: Optional[User] = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """Retrieve forensic analysis job status and results."""
@@ -259,13 +259,13 @@ def get_analysis_result(
 def list_user_analyses(
     skip: int = 0,
     limit: int = 25,
-    current_user: Optional[User] = Depends(get_optional_current_user),
+    current_user: Optional[User] = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """List forensic analyses for the signed-in user, or recent public checks when unauthenticated."""
+    """List forensic analyses belonging to the authenticated user."""
     query = db.query(AnalysisJob)
     if current_user:
-        query = query.filter((AnalysisJob.user_id == current_user.id) | (AnalysisJob.user_id.is_(None)))
+        query = query.filter(AnalysisJob.user_id == current_user.id)
     else:
         query = query.filter(AnalysisJob.user_id.is_(None))
 
@@ -293,7 +293,7 @@ def list_user_analyses(
 @router.get("/analysis/{id}/pdf")
 def download_forensic_pdf_report(
     id: str,
-    current_user: Optional[User] = Depends(get_optional_current_user),
+    current_user: Optional[User] = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """Generate and stream professional forensic PDF report."""
@@ -318,7 +318,7 @@ def download_forensic_pdf_report(
 @router.delete("/analysis/{id}")
 def delete_analysis_job(
     id: str,
-    current_user: Optional[User] = Depends(get_optional_current_user),
+    current_user: Optional[User] = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     """Delete an analysis history entry."""

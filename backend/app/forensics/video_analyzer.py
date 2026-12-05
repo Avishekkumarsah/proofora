@@ -1,15 +1,20 @@
+import hashlib
+import io
 import os
 import re
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional, Tuple
 import cv2
 import numpy as np
 import imageio_ffmpeg
+from PIL import Image
 from app.schemas.forensics import VideoForensicResult, VideoFrameAnalysis
 from app.forensics.image_analyzer import image_analyzer
 from app.fingerprinting.engine import hamming_distance
+from app.ml.image_detector import pretrained_image_detector
 from app.services.sightengine_client import sightengine_client
 
 
@@ -147,14 +152,15 @@ class VideoForensicAnalyzer:
 
         return results, round(interval, 2)
 
-    def analyze(self, video_bytes: bytes, filename: str, max_frames: int = 16) -> VideoForensicResult:
+    def analyze(self, video_bytes: bytes, filename: str, max_frames: int = 8) -> VideoForensicResult:
         """
-        Execute multi-frame neural TTA + temporal shimmer video authenticity pipeline:
+        Execute multi-frame neural + temporal shimmer video authenticity pipeline:
         1. Probe duration and resolution.
         2. Sample evenly spaced lossless PNG frames across the entire video.
-        3. Run multi-crop AI-image detector (ViT + FFT + noise) on each PNG frame.
-        4. Combine mean + top-K suspicious frame ensemble with inter-frame temporal stability & shimmer.
+        3. Query Sightengine keyframes in parallel (fast path) and/or batch local ViT inference.
+        4. Combine mean + top-K frame scores with inter-frame temporal stability, optical flow & shimmer.
         """
+        video_sha256 = hashlib.sha256(video_bytes).hexdigest()
         with tempfile.NamedTemporaryFile(suffix=os.path.splitext(filename)[1] or ".mp4", delete=False) as tmp:
             tmp.write(video_bytes)
             tmp_video_path = tmp.name
@@ -226,6 +232,7 @@ class VideoForensicAnalyzer:
                     suspicious_timestamps=suspicious_times,
                     sampled_frames_analysis=frame_analyses,
                     temporal_consistency_score=1.0,
+                    exact_sha256=video_sha256,
                     key_findings=key_findings,
                     limitations=[
                         "Cloud API frame sampling evaluates key intervals across the uploaded video.",
@@ -238,95 +245,17 @@ class VideoForensicAnalyzer:
                 tmp_video_path, duration_seconds=duration, max_frames=max_frames
             )
 
-            # Pick up to 4 evenly spaced frames to query Sightengine `/1.0/check.json` (works on Free Plan!)
-            cloud_frame_indices = set()
-            if sightengine_client.is_configured() and sampled_frames:
-                n_s = len(sampled_frames)
-                cloud_frame_indices = {0, n_s // 3, (2 * n_s) // 3, n_s - 1}
-            se_used_on_frames = False
-
-            frame_analyses: List[VideoFrameAnalysis] = []
-            ai_probs: List[float] = []
-            frame_hashes: List[str] = []
-            suspicious_times: List[float] = []
-            ml_model_used: Optional[str] = None
-            prev_gray: Optional[np.ndarray] = None
-            prev_hp: Optional[np.ndarray] = None
-            shimmer_diffs: List[float] = []
-            hp_flicker: List[float] = []
-            flow_spike_ratios: List[float] = []
-
+            # Load sampled frame bytes & run fast signal forensics + optical flow
+            loaded_frames: List[Tuple[int, float, bytes, Any, Optional[np.ndarray]]] = []
             for idx, (t, fpath) in enumerate(sampled_frames):
                 try:
                     with open(fpath, "rb") as f:
                         f_bytes = f.read()
-                    res = image_analyzer.analyze(
-                        f_bytes, f"frame_{idx}.png", use_ml=True, num_crops=2, use_cloud_api=False
+                    sig_res = image_analyzer.analyze(
+                        f_bytes, f"frame_{idx}.png", use_ml=False, use_cloud_api=False
                     )
-                    if res.ml_model_used and res.ml_model_used != "SignalForensicsOnly":
-                        ml_model_used = res.ml_model_used
-
-                    # Lossless PNG frame lacks container EXIF; do not penalize missing EXIF on extracted frames
-                    frame_ai = float(res.ml_ai_probability if res.ml_ai_probability is not None else res.ai_probability)
-                    if idx in cloud_frame_indices:
-                        se_f = sightengine_client.analyze_image(f_bytes, f"frame_{idx}.png")
-                        if se_f is not None:
-                            se_used_on_frames = True
-                            se_val = float(se_f["ai_probability"])
-                            if se_val >= 0.65:
-                                frame_ai = max(frame_ai, se_val)
-                            elif se_val <= 0.15 and frame_ai < 0.60:
-                                frame_ai = 0.70 * se_val + 0.30 * frame_ai
-                            else:
-                                frame_ai = 0.65 * se_val + 0.35 * frame_ai
-
-                    is_susp = frame_ai >= 0.55 or res.verdict == "AI-Generated"
-                    if is_susp:
-                        suspicious_times.append(t)
-
-                    frame_hashes.append(res.perceptual_hash)
-                    ai_probs.append(float(frame_ai))
-
-                    # Inter-frame gray diff, high-pass shimmer & dense Farneback optical flow
                     img_cv = cv2.imread(fpath, cv2.IMREAD_GRAYSCALE)
-                    if img_cv is not None:
-                        small_u8 = cv2.resize(img_cv, (128, 128))
-                        small = small_u8.astype(np.float32)
-                        hp = small - cv2.GaussianBlur(small, (5, 5), 0)
-                        if prev_gray is not None and prev_hp is not None:
-                            diff = float(np.mean(np.abs(prev_gray - small))) / 255.0
-                            hp_diff = float(np.mean(np.abs(prev_hp - hp))) / 255.0
-                            shimmer_diffs.append(diff)
-                            hp_flicker.append(hp_diff)
-                            try:
-                                flow_buf = np.zeros((small_u8.shape[0], small_u8.shape[1], 2), dtype=np.float32)
-                                flow = cv2.calcOpticalFlowFarneback(
-                                    prev_gray.astype(np.uint8), small_u8,
-                                    flow_buf, 0.5, 2, 11, 2, 5, 1.1, 0,
-                                )
-                                mag = np.sqrt(flow[:, :, 0] ** 2 + flow[:, :, 1] ** 2)
-                                p50 = float(np.median(mag))
-                                p95 = float(np.percentile(mag, 95))
-                                if p95 > 0.6:
-                                    flow_spike_ratios.append(p95 / (p50 + 0.15))
-                            except Exception:
-                                pass
-                        prev_gray = small
-                        prev_hp = hp
-
-                    artifacts = list(res.frequency_analysis.ai_generation_indicators)
-                    if res.ela_analysis.potential_tampering_detected:
-                        artifacts.append("Compression divergence")
-
-                    frame_analyses.append(VideoFrameAnalysis(
-                        frame_number=idx + 1,
-                        timestamp_seconds=t,
-                        frame_hash=res.perceptual_hash,
-                        is_suspicious=is_susp,
-                        ai_score=round(float(frame_ai), 3),
-                        ml_ai_probability=res.ml_ai_probability,
-                        artifacts=artifacts
-                    ))
+                    loaded_frames.append((idx, t, f_bytes, sig_res, img_cv))
                 except Exception:
                     pass
                 finally:
@@ -335,6 +264,119 @@ class VideoForensicAnalyzer:
                             os.remove(fpath)
                         except Exception:
                             pass
+
+            # Query up to 4 evenly spaced keyframes against Sightengine in parallel
+            cloud_frame_indices: List[int] = []
+            if sightengine_client.is_configured() and loaded_frames:
+                n_s = len(loaded_frames)
+                raw_indices = sorted({0, n_s // 3, (2 * n_s) // 3, n_s - 1})
+                cloud_frame_indices = [i for i in raw_indices if 0 <= i < n_s]
+
+            se_scores: Dict[int, float] = {}
+            se_used_on_frames = False
+            if cloud_frame_indices:
+                with ThreadPoolExecutor(max_workers=min(4, len(cloud_frame_indices))) as pool:
+                    futures = {
+                        i: pool.submit(sightengine_client.analyze_image, loaded_frames[i][2], f"frame_{i}.png")
+                        for i in cloud_frame_indices
+                    }
+                    for i, fut in futures.items():
+                        try:
+                            se_res = fut.result()
+                            if se_res is not None:
+                                se_used_on_frames = True
+                                se_scores[i] = float(se_res["ai_probability"])
+                        except Exception:
+                            pass
+
+            # Decide whether Sightengine is already decisive or if batched local ViT is needed
+            se_vals = list(se_scores.values())
+            se_mean = float(np.mean(se_vals)) if se_vals else None
+            need_local_batch = (se_mean is None) or (0.22 < se_mean < 0.72)
+
+            local_batch_probs: List[Optional[float]] = [None] * len(loaded_frames)
+            ml_model_used: Optional[str] = None
+            if need_local_batch and loaded_frames:
+                pil_frames = []
+                for _, _, f_bytes, _, _ in loaded_frames:
+                    with Image.open(io.BytesIO(f_bytes)) as im:
+                        pil_frames.append(im.convert("RGB"))
+                local_batch_probs, ml_model_used = pretrained_image_detector.predict_batch_fast(pil_frames)
+
+            frame_analyses: List[VideoFrameAnalysis] = []
+            ai_probs: List[float] = []
+            frame_hashes: List[str] = []
+            suspicious_times: List[float] = []
+            prev_gray: Optional[np.ndarray] = None
+            prev_hp: Optional[np.ndarray] = None
+            shimmer_diffs: List[float] = []
+            hp_flicker: List[float] = []
+            flow_spike_ratios: List[float] = []
+
+            for pos, (idx, t, _, res, img_cv) in enumerate(loaded_frames):
+                local_p = local_batch_probs[pos] if pos < len(local_batch_probs) else None
+                se_p = se_scores.get(pos)
+                if se_p is not None and local_p is not None:
+                    if se_p >= 0.65:
+                        frame_ai = max(local_p, se_p)
+                    elif se_p <= 0.15 and local_p < 0.60:
+                        frame_ai = 0.70 * se_p + 0.30 * local_p
+                    else:
+                        frame_ai = 0.65 * se_p + 0.35 * local_p
+                elif se_p is not None:
+                    frame_ai = se_p
+                elif local_p is not None:
+                    frame_ai = local_p
+                elif se_mean is not None:
+                    frame_ai = se_mean
+                else:
+                    frame_ai = float(res.ai_probability)
+
+                is_susp = frame_ai >= 0.55 or res.verdict == "AI-Generated"
+                if is_susp:
+                    suspicious_times.append(t)
+
+                frame_hashes.append(res.perceptual_hash)
+                ai_probs.append(float(frame_ai))
+
+                if img_cv is not None:
+                    small_u8 = cv2.resize(img_cv, (128, 128))
+                    small = small_u8.astype(np.float32)
+                    hp = small - cv2.GaussianBlur(small, (5, 5), 0)
+                    if prev_gray is not None and prev_hp is not None:
+                        diff = float(np.mean(np.abs(prev_gray - small))) / 255.0
+                        hp_diff = float(np.mean(np.abs(prev_hp - hp))) / 255.0
+                        shimmer_diffs.append(diff)
+                        hp_flicker.append(hp_diff)
+                        try:
+                            flow_buf = np.zeros((small_u8.shape[0], small_u8.shape[1], 2), dtype=np.float32)
+                            flow = cv2.calcOpticalFlowFarneback(
+                                prev_gray.astype(np.uint8), small_u8,
+                                flow_buf, 0.5, 2, 11, 2, 5, 1.1, 0,
+                            )
+                            mag = np.sqrt(flow[:, :, 0] ** 2 + flow[:, :, 1] ** 2)
+                            p50 = float(np.median(mag))
+                            p95 = float(np.percentile(mag, 95))
+                            if p95 > 0.6:
+                                flow_spike_ratios.append(p95 / (p50 + 0.15))
+                        except Exception:
+                            pass
+                    prev_gray = small
+                    prev_hp = hp
+
+                artifacts = list(res.frequency_analysis.ai_generation_indicators)
+                if res.ela_analysis.potential_tampering_detected:
+                    artifacts.append("Compression divergence")
+
+                frame_analyses.append(VideoFrameAnalysis(
+                    frame_number=idx + 1,
+                    timestamp_seconds=t,
+                    frame_hash=res.perceptual_hash,
+                    is_suspicious=is_susp,
+                    ai_score=round(float(frame_ai), 3),
+                    ml_ai_probability=local_p if local_p is not None else se_p,
+                    artifacts=artifacts,
+                ))
 
             temporal_score = 1.0
             shimmer_boost = 0.0
@@ -378,9 +420,12 @@ class VideoForensicAnalyzer:
                 else ("Sightengine Keyframes (genai,deepfake)" if se_used_on_frames else (ml_model_used or "SignalForensicsOnly"))
             )
 
-            if combined_video_ai >= 0.52 or suspicious_ratio >= 0.40:
+            if combined_video_ai >= 0.58 or suspicious_ratio >= 0.40:
                 overall_verdict = "AI-Generated"
                 conf = combined_video_ai
+            elif combined_video_ai >= 0.42:
+                overall_verdict = "Inconclusive"
+                conf = round(max(combined_video_ai, 1.0 - combined_video_ai), 3)
             else:
                 overall_verdict = "Human"
                 conf = round(1.0 - combined_video_ai, 3)
@@ -419,6 +464,7 @@ class VideoForensicAnalyzer:
                 suspicious_timestamps=suspicious_times,
                 sampled_frames_analysis=frame_analyses,
                 temporal_consistency_score=round(temporal_score, 3),
+                exact_sha256=video_sha256,
                 key_findings=key_findings,
                 limitations=[
                     "Video authenticity analysis was conducted on evenly sampled lossless frames.",

@@ -39,6 +39,27 @@ class Settings(BaseSettings):
         description="PostgreSQL connection string for prod, SQLite for local testing",
     )
 
+    # Storage (local or s3 / minio)
+    STORAGE_BACKEND: str = "local"
+    STORAGE_LOCAL_DIR: str = "./storage"
+    S3_ENDPOINT_URL: str = ""
+    S3_ACCESS_KEY: str = ""
+    S3_SECRET_KEY: str = ""
+    S3_BUCKET_NAME: str = "verity-assets"
+
+    # Cryptographic Authorship & Perceptual Matching
+    ED25519_KEY_PATH: str = "./keys/ed25519_signing_key.pem"
+    PERCEPTUAL_HASH_HAMMING_THRESHOLD: int = 12
+    TEXT_SIMILARITY_THRESHOLD: float = 0.45
+
+    # Blockchain Provenance (EVM / Hardhat / Foundry / Local Ledger)
+    BLOCKCHAIN_ENABLED: bool = True
+    BLOCKCHAIN_RPC_URL: str = "http://127.0.0.1:8545"
+    CONTRACT_ADDRESS: str = "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+    BLOCKCHAIN_PRIVATE_KEY: str = ""
+    CHAIN_ID: int = 31337
+    REDIS_URL: str = "redis://localhost:6379/0"
+
     # Uploads limits
     MAX_UPLOAD_SIZE_BYTES: int = 200 * 1024 * 1024  # 200 MB
     ALLOWED_IMAGE_EXTENSIONS: List[str] = [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff"]

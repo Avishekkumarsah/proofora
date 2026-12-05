@@ -143,31 +143,30 @@ class ImageForensicAnalyzer:
         """Error Level Analysis (ELA) measuring localized JPEG recompression divergence."""
         try:
             rgb_img = image.convert("RGB")
+            if max(rgb_img.size) > 1024:
+                rgb_img = rgb_img.copy()
+                rgb_img.thumbnail((1024, 1024), Image.Resampling.BILINEAR)
             buffer = io.BytesIO()
             rgb_img.save(buffer, "JPEG", quality=quality)
             buffer.seek(0)
             resaved_img = Image.open(buffer)
 
             diff = ImageChops.difference(rgb_img, resaved_img)
-            diff_arr = np.array(diff, dtype=np.float32)
+            diff_arr = np.asarray(diff, dtype=np.float32)
 
             mean_diff = float(np.mean(diff_arr))
             max_diff = float(np.max(diff_arr))
 
             h, w, _ = diff_arr.shape
             block_size = 16
-            high_contrast_blocks = 0
-            total_blocks = 0
+            bh, bw = h // block_size, w // block_size
+            if bh > 0 and bw > 0:
+                blocks = diff_arr[:bh * block_size, :bw * block_size].reshape(bh, block_size, bw, block_size, 3)
+                block_means = blocks.mean(axis=(1, 3, 4))
+                high_contrast_ratio = float(np.mean(block_means > (mean_diff * 1.8 + 2.0)))
+            else:
+                high_contrast_ratio = 0.0
 
-            for y in range(0, h - block_size, block_size):
-                for x in range(0, w - block_size, block_size):
-                    block = diff_arr[y:y + block_size, x:x + block_size]
-                    b_mean = np.mean(block)
-                    if b_mean > (mean_diff * 1.8 + 2.0):
-                        high_contrast_blocks += 1
-                    total_blocks += 1
-
-            high_contrast_ratio = float(high_contrast_blocks / total_blocks) if total_blocks > 0 else 0.0
             tampering_detected = high_contrast_ratio > 0.08 and mean_diff > 4.0
 
             return ELAAnalysisResult(
@@ -189,14 +188,17 @@ class ImageForensicAnalyzer:
     def _compute_noise_residual_score(self, image: Image.Image) -> Tuple[float, Optional[str]]:
         """Analyze global high-pass noise residual smoothness using OpenCV."""
         try:
-            rgb = np.array(image.convert("RGB"), dtype=np.float32)
+            rgb_img = image.convert("RGB")
+            if max(rgb_img.size) > 1024:
+                rgb_img = rgb_img.copy()
+                rgb_img.thumbnail((1024, 1024), Image.Resampling.BILINEAR)
+            rgb = np.asarray(rgb_img, dtype=np.float32)
             h, w = rgb.shape[:2]
             if min(h, w) < 64:
                 return 0.0, None
             denoised = np.asarray(cv2.GaussianBlur(rgb, (5, 5), 0), dtype=np.float32)
             residual = rgb - denoised
             noise_std = float(residual.std())
-            # Extremely smooth global residual (< 1.35) suggests synthetic over-smoothing
             if noise_std < 1.35:
                 return 0.16, f"Unusually smooth high-frequency noise residual (std={noise_std:.2f})"
             return 0.0, None
@@ -251,7 +253,7 @@ class ImageForensicAnalyzer:
         file_bytes: bytes,
         filename: str,
         use_ml: bool = True,
-        num_crops: int = 4,
+        num_crops: int = 2,
         use_cloud_api: bool = True,
     ) -> ImageForensicResult:
         """Execute hybrid neural + signal-processing forensic pipeline on an image."""
@@ -277,12 +279,10 @@ class ImageForensicAnalyzer:
             signal_ai += 0.25
         elif freq.checkerboard_grid_artifact_score > 2.0:
             signal_ai += 0.10
-        noise_boost, noise_note = self._compute_noise_residual_score(image)
-        signal_ai += noise_boost
-        if noise_note and noise_note not in freq.ai_generation_indicators:
-            freq.ai_generation_indicators.append(noise_note)
+        if any("smooth high-frequency noise residual" in ind for ind in freq.ai_generation_indicators):
+            signal_ai += 0.16
 
-        # Cloud Sightengine API (`genai,deepfake`) + Local 3-Model Consensus Fusion
+        # Cloud Sightengine API (`genai,deepfake`) + Local Consensus Fusion (fast-path skips heavy local ViTs when Sightengine is decisive)
         ml_prob: Optional[float] = None
         ml_model_id: Optional[str] = None
         se_prob: Optional[float] = None
@@ -298,7 +298,8 @@ class ImageForensicAnalyzer:
 
         local_prob: Optional[float] = None
         local_model_id: Optional[str] = None
-        if use_ml:
+        need_local_vit = use_ml and (se_prob is None or (0.25 < se_prob < 0.72))
+        if need_local_vit:
             local_prob, local_model_id = pretrained_image_detector.predict_ai_probability(image, num_crops=num_crops)
 
         if se_prob is not None and local_prob is not None:
@@ -365,12 +366,15 @@ class ImageForensicAnalyzer:
             manipulation_score += 0.20
         manipulation_score = min(max(manipulation_score, 0.05), 0.95)
 
-        if ai_prob >= 0.52:
+        if ai_prob >= 0.58:
             verdict = "AI-Generated"
             confidence = ai_prob
         elif manipulation_score >= 0.65:
             verdict = "Human (Manipulated)"
             confidence = manipulation_score
+        elif ai_prob >= 0.42:
+            verdict = "Inconclusive"
+            confidence = round(max(ai_prob, 1.0 - ai_prob), 3)
         else:
             verdict = "Human"
             confidence = round(1.0 - ai_prob, 3)

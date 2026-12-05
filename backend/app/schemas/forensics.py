@@ -82,6 +82,7 @@ class VideoForensicResult(BaseModel):
     suspicious_timestamps: List[float]
     sampled_frames_analysis: List[VideoFrameAnalysis]
     temporal_consistency_score: float
+    exact_sha256: Optional[str] = None
     key_findings: List[str] = []
     limitations: List[str]
     analysis_timestamp: datetime

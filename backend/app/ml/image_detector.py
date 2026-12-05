@@ -165,7 +165,7 @@ class PretrainedImageAIDetector:
     def predict_ai_probability(
         self,
         image: Image.Image,
-        num_crops: int = 4,
+        num_crops: int = 2,
     ) -> Tuple[Optional[float], Optional[str]]:
         """
         Return (ai_probability in [0, 1], model_id) using Dual-Model Ensemble + Multi-Crop TTA,
@@ -181,7 +181,7 @@ class PretrainedImageAIDetector:
 
             model_scores: List[Tuple[float, float]] = []
             for _, base_weight, pipe in self._pipelines:
-                batch_outputs = pipe(batch_imgs, top_k=5)
+                batch_outputs = pipe(batch_imgs, batch_size=len(batch_imgs), top_k=5)
                 if len(views) == 1 and isinstance(batch_outputs, list) and batch_outputs and isinstance(batch_outputs[0], dict):
                     batch_outputs = [batch_outputs]
 
@@ -226,6 +226,33 @@ class PretrainedImageAIDetector:
             return round(float(ensemble_prob), 4), self._model_id
         except Exception:
             return None, None
+
+    def predict_batch_fast(self, images: List[Image.Image]) -> Tuple[List[Optional[float]], Optional[str]]:
+        """Score a batch of images (e.g. video keyframes) in one batched pass per primary/secondary model."""
+        if not images or not self._ensure_loaded() or not self._pipelines:
+            return [None] * len(images), None
+        try:
+            rgb_list = [img.convert("RGB") for img in images]
+            active_pipes = self._pipelines[:2]  # primary + secondary for fast multi-frame consensus
+            per_image_scores: List[List[Tuple[float, float]]] = [[] for _ in rgb_list]
+            for _, base_weight, pipe in active_pipes:
+                outputs_list = pipe(rgb_list, batch_size=len(rgb_list), top_k=5)
+                if len(rgb_list) == 1 and isinstance(outputs_list, list) and outputs_list and isinstance(outputs_list[0], dict):
+                    outputs_list = [outputs_list]
+                for i, out in enumerate(outputs_list):
+                    per_image_scores[i].append((base_weight, self._score_outputs(out)))
+
+            results: List[Optional[float]] = []
+            for pairs in per_image_scores:
+                if not pairs:
+                    results.append(None)
+                else:
+                    tw = sum(w for w, _ in pairs) or 1.0
+                    results.append(round(sum((w / tw) * p for w, p in pairs), 4))
+            used_id = " + ".join(m for m, _, _ in active_pipes)
+            return results, used_id
+        except Exception:
+            return [None] * len(images), None
 
 
 pretrained_image_detector = PretrainedImageAIDetector()

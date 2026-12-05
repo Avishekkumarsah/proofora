@@ -47,7 +47,7 @@ class SightengineClient:
                         "api_secret": settings.SIGHTENGINE_API_SECRET.strip(),
                     },
                     files={"media": (filename or "image.jpg", file_bytes)},
-                    timeout=15,
+                    timeout=8,
                 )
                 if resp.status_code != 200:
                     if models_param == "genai,deepfake" and resp.status_code in (400, 403):
@@ -100,7 +100,7 @@ class SightengineClient:
                     "api_secret": settings.SIGHTENGINE_API_SECRET.strip(),
                 },
                 files={"media": (filename or "video.mp4", video_bytes)},
-                timeout=45,
+                timeout=12,
             )
             payload = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
             if resp.status_code != 200 or payload.get("status") != "success":
